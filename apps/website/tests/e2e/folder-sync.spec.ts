@@ -71,7 +71,6 @@ test("focus refreshes root and expanded folders without a loading flash", async 
 test("autosave preserves the draft without recreating an externally deleted file", async ({
   page,
 }) => {
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("tree-entry-note.txt").click();
   await expect(rawMode(page)).toHaveValue("Baseline");
   await rawMode(page).fill("My draft");
@@ -86,7 +85,6 @@ test("autosave preserves the draft without recreating an externally deleted file
 test("focus follows clean file changes and preserves local edits during conflicts", async ({
   page,
 }) => {
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("tree-entry-note.txt").click();
   await expect(rawMode(page)).toHaveValue("Baseline");
   await changeFile(page, "note.txt", "Harness edit");
@@ -105,7 +103,6 @@ test("focus follows clean file changes and preserves local edits during conflict
   await expect(rawMode(page)).toHaveValue("Second edit");
 });
 test("a harness edit during autosave is not overwritten", async ({ page }) => {
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("tree-entry-note.txt").click();
   await expect(rawMode(page)).toHaveValue("Baseline");
   await page.evaluate(() => {
@@ -133,7 +130,6 @@ test("a harness edit during autosave is not overwritten", async ({ page }) => {
 test("autosave leaves folders collapsed and the caret in the draft", async ({ page }) => {
   const notes = page.getByTestId("tree-entry-notes");
   await notes.click();
-  page.once("dialog", (dialog) => dialog.accept());
   const entry = page.getByTestId("tree-entry-notes/old.md");
   await entry.click();
   await page.getByTestId("mode-raw").click();
