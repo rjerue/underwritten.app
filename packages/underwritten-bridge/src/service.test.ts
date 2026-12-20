@@ -15,7 +15,7 @@ async function getAvailablePort() {
     probe.listen(0, "127.0.0.1", () => {
       const address = probe.address();
       if (!address || typeof address === "string") {
-        reject(new Error("Failed to resolve an ephemeral localhost port for the MCP test."));
+        reject(new Error("Failed to resolve an ephemeral localhost port for the bridge test."));
         return;
       }
 

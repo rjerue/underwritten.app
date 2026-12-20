@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 
 import type { FileStorageMode } from "../lib/file-system";
 import { cn } from "../lib/utils";
-import type { BridgePanelState } from "../mcp/bridge-client";
+import type { BridgePanelState } from "../bridge/bridge-client";
 import type { SidebarSide } from "./file-sidebar";
 import { Button } from "./ui/button";
 
@@ -29,6 +29,12 @@ export type PageWidthMode = "fill" | "responsive";
 
 type SettingsDialogProps = {
   autosaveEnabled: boolean;
+  webMCP: {
+    enabled: boolean;
+    supported: boolean;
+    error: boolean;
+    toggle: (enabled: boolean) => void;
+  };
   bridgePanel: BridgePanelState;
   fontPresets: FontPreset[];
   hasSavedFile: boolean;
@@ -152,6 +158,7 @@ function getChoiceButtonClass(selected: boolean) {
 
 export function SettingsDialog({
   autosaveEnabled,
+  webMCP,
   bridgePanel,
   bridgeEnabled,
   fontPresets,
@@ -366,7 +373,7 @@ export function SettingsDialog({
             </CollapsibleSection>
 
             <CollapsibleSection
-              description="Local agent bridge discovery, connection state, and configuration for CLI or MCP clients."
+              description="Give agents access through WebMCP or the optional CLI."
               onToggle={() =>
                 setOpenSections((previous) => ({
                   ...previous,
@@ -380,9 +387,30 @@ export function SettingsDialog({
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
                   <div>
-                    <div className="text-sm font-medium text-foreground">
-                      Enable Agent Integration
-                    </div>
+                    <label className="flex cursor-pointer items-center gap-3 text-sm font-medium">
+                      <input
+                        type="checkbox"
+                        data-testid="webmcp-toggle"
+                        checked={webMCP.enabled}
+                        disabled={!webMCP.supported || storageMode !== "origin-private"}
+                        onChange={(event) => webMCP.toggle(event.target.checked)}
+                      />
+                      Enable WebMCP
+                    </label>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {storageMode !== "origin-private"
+                        ? "Switch to Origin Storage to use WebMCP."
+                        : !webMCP.supported
+                          ? "WebMCP isn’t available in this browser."
+                          : webMCP.error
+                            ? "Could not register WebMCP tools. Turn off and retry."
+                            : "Allow browser agents to list, read, create and update saved browser files until reload. Native folders and unsaved drafts stay private."}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
+                  <div>
+                    <div className="text-sm font-medium text-foreground">Enable CLI bridge</div>
                     <div className="mt-1 text-sm text-muted-foreground">
                       Off by default. When enabled, Underwritten looks for its local bridge on this
                       device. Your browser may show a permission prompt before allowing that
@@ -395,12 +423,12 @@ export function SettingsDialog({
                     className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
                       bridgeEnabled ? "border-foreground bg-foreground" : "border-border bg-muted"
                     }`}
-                    data-testid="mcp-enabled-toggle"
+                    data-testid="bridge-enabled-toggle"
                     onClick={() => onBridgeEnabledChange(!bridgeEnabled)}
                     role="switch"
                     type="button"
                   >
-                    <span className="sr-only">Toggle agent integration</span>
+                    <span className="sr-only">Toggle CLI bridge</span>
                     <span
                       className={`inline-block h-5 w-5 rounded-full bg-background transition-transform ${
                         bridgeEnabled ? "translate-x-6" : "translate-x-1"

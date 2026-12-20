@@ -1,6 +1,6 @@
-import { Moon, Sun } from "lucide-react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
 
-import { useTheme } from "./theme-provider";
+import { themeNames, useTheme } from "./theme-provider";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -10,7 +10,7 @@ import {
 } from "./ui/dropdown-menu";
 
 export function ModeToggle() {
-  const { setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
 
   return (
     <DropdownMenu>
@@ -21,10 +21,24 @@ export function ModeToggle() {
           <span className="sr-only">Toggle theme</span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => setTheme("light")}>Light</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme("dark")}>Dark</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme("system")}>System</DropdownMenuItem>
+      <DropdownMenuContent align="end" className="w-44" aria-label="Theme">
+        {themeNames.map((name) => (
+          <DropdownMenuItem
+            key={name}
+            role="menuitemradio"
+            aria-checked={theme === name}
+            onSelect={() => setTheme(name)}
+            className="gap-3 py-2"
+          >
+            {name === "system" ? (
+              <Monitor aria-hidden className="size-4" />
+            ) : (
+              <span aria-hidden data-palette={name} className="theme-swatch" />
+            )}
+            {name.charAt(0).toUpperCase() + name.slice(1)}
+            {theme === name && <Check aria-hidden className="ml-auto size-4 text-foreground" />}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );

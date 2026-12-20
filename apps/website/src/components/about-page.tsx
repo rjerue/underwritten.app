@@ -1,8 +1,4 @@
-import { useState } from "react";
 import { CircleHelp } from "lucide-react";
-
-import { McpClientSetup } from "./mcp-client-setup";
-import type { McpClient } from "./mcp-instructions";
 
 type MarkdownCheatSheetItem = {
   label: string;
@@ -35,7 +31,6 @@ const markdownCheatSheet: MarkdownCheatSheetItem[] = [
 ] as const;
 
 export function AboutPage() {
-  const [selectedMcpClient, setSelectedMcpClient] = useState<McpClient>("codex");
   return (
     <article className="mx-auto max-w-2xl space-y-5" data-testid="about-page">
       <section className="rounded-[2rem] border border-border/80 bg-gradient-to-br from-background via-background to-muted/40 px-6 py-8 shadow-sm dark:bg-background dark:bg-none sm:px-8">
@@ -55,13 +50,6 @@ export function AboutPage() {
             it like a regular application. Your drafts live in browser storage or in a folder you
             explicitly choose. Underwritten does not have its own backend with independent access to
             your notes.
-          </p>
-          <p>
-            Agent support follows the same local-first model. A local bridge process runs on your
-            machine to connect Underwritten with your tools. You can interact with this bridge using
-            either the **Underwritten CLI** or an **MCP client**. The app talks to the bridge over
-            localhost, and the only thing that leaves your machine is whatever model inference your
-            agent sends to the provider you chose.
           </p>
           <p>
             The editor and the bridge are open source. You can inspect the full source at{" "}
@@ -138,25 +126,17 @@ export function AboutPage() {
 
       <section className="rounded-[1.75rem] border border-border/80 bg-background/80 px-6 py-6 shadow-sm sm:px-8">
         <div className="space-y-4">
-          <h3 className="text-lg font-semibold text-foreground">Using Agents & MCP</h3>
+          <h3 className="text-lg font-semibold text-foreground">Working with agents</h3>
           <p className="text-sm leading-6 text-muted-foreground">
-            The Agent Bridge is a single local service that supports both terminal-based CLI
-            commands and MCP-based tools. When you use the CLI or an MCP client, the bridge
-            bootstraps itself and pairs with Underwritten automatically.
+            In Settings → File Storage, select Native Folder and choose your notes folder. Open the
+            same folder in your agent harness so it can read and edit the Markdown files directly.
+            Save your changes before handing a file over. No bridge or CLI is required.
           </p>
-          <McpClientSetup
-            codeTestId="mcp-client-config"
-            configVariant="flat"
-            descriptionTestId="mcp-client-description"
-            onClientChange={setSelectedMcpClient}
-            selectId="mcp-client-select"
-            selectTestId="mcp-client-select"
-            selectedClient={selectedMcpClient}
-          />
           <p className="text-sm leading-6 text-muted-foreground">
-            After adding the setup above, open Underwritten and check{" "}
-            <span className="font-medium text-foreground">Settings → Agent Bridge</span> if you want
-            to confirm that the local bridge is connected.
+            For browser-only drafts or unsaved text, install the optional CLI with{" "}
+            <code>npm install -g underwritten</code>. Enable the CLI bridge in Settings → Agent
+            Bridge, keep this tab open, and run <code>underwritten workspace status</code> in a
+            terminal.
           </p>
         </div>
       </section>

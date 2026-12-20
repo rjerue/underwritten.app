@@ -1,20 +1,26 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type KeyboardEvent, useRef, useEffect, useState } from "react";
 import {
+  Check,
+  X,
+  ChevronsDownUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Download,
+  Ellipsis,
   FilePlus2,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
   PencilLine,
+  RefreshCw,
   Save,
   Trash2,
 } from "lucide-react";
 
+import { dirname } from "../editor/markdown";
 import type { BrowserTreeEntry, FileStorageMode } from "../lib/file-system";
 import { Button } from "./ui/button";
 import {
@@ -39,14 +45,17 @@ type FileSidebarProps = {
   nativeFolderSupported: boolean;
   onChangeFolder: () => void;
   onCollapsedChange: (collapsed: boolean) => void;
-  onCreateFolder: () => void;
-  onDeleteSelected: () => void;
+  onCollapseAll: () => void;
+  onCreateFolder: (parent: string, name: string) => Promise<void>;
+  onDeleteEntry: (entry: BrowserTreeEntry) => void;
   onExportCurrentFile: () => void;
   onExportWorkspace: () => void;
   onMovePath: (sourcePath: string, destinationDirectoryPath: string) => void;
   onNewFile: () => void;
   onOpenFile: (filePath: string) => void;
-  onRenameSelected: () => void;
+  onRenameEntry: (entry: BrowserTreeEntry, name: string) => Promise<void>;
+  onRefresh: () => void;
+  onSelectEntry: (entry: BrowserTreeEntry | null) => void;
   onSave: () => void;
   onSaveAs: () => void;
   onToggleDirectory: (directoryPath: string) => void;
@@ -133,6 +142,101 @@ function SaveButtonIcon({ hasUnsavedChanges }: { hasUnsavedChanges: boolean }) {
   );
 }
 
+function EntryNameInput({
+  entry,
+  parent,
+  onCancel,
+  onSubmit,
+}: {
+  entry?: BrowserTreeEntry;
+  parent: string;
+  onCancel: (restoreFocus: boolean) => void;
+  onSubmit: (name: string) => Promise<void>;
+}) {
+  const Icon = entry?.kind === "file" ? FileText : Folder;
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  return (
+    <form
+      style={{ paddingLeft: 24 + pathDepth(parent) * 16 }}
+      className="py-1 pr-1"
+      onBlur={(event) => {
+        if (!pending && !event.currentTarget.contains(event.relatedTarget)) onCancel(false);
+      }}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (pending) return;
+        const name = event.currentTarget.elements.namedItem("name") as HTMLInputElement;
+        const value = name.value.trim();
+        if (!value || value === "." || value === ".." || /[\\/:*?"<>|]/.test(value)) {
+          setError("Enter a name without path separators or reserved characters.");
+          return;
+        }
+        setPending(true);
+        try {
+          await onSubmit(value);
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : "Could not save the name.");
+          setPending(false);
+          name.focus();
+        }
+      }}
+    >
+      <div className="flex items-center gap-1.5">
+        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        <input
+          name="name"
+          aria-label={entry ? "Rename" : "Folder name"}
+          defaultValue={entry?.name}
+          onFocus={(event) => {
+            const end = entry?.kind === "file" ? entry.name.lastIndexOf(".") : -1;
+            event.target.setSelectionRange(0, end > 0 ? end : event.target.value.length);
+          }}
+          autoFocus
+          autoComplete="off"
+          aria-invalid={!!error}
+          readOnly={pending}
+          className="h-8 min-w-0 flex-1 rounded-sm border border-primary/60 bg-background px-1 text-base outline-none aria-invalid:border-destructive lg:h-6 lg:text-[13px]"
+          onChange={() => setError("")}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Escape" && !pending) {
+              event.preventDefault();
+              onCancel(true);
+            }
+          }}
+        />
+        <Button
+          aria-label="Confirm name"
+          size="icon-sm"
+          variant="ghost"
+          type="submit"
+          disabled={pending}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <Check className="size-4" />
+        </Button>
+        <Button
+          aria-label="Cancel name"
+          size="icon-sm"
+          variant="ghost"
+          type="button"
+          disabled={pending}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onCancel(true)}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+      {error && (
+        <p className="mt-1 text-xs break-words text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
 export function FileSidebar({
   collapsed,
   currentFilePath,
@@ -146,14 +250,17 @@ export function FileSidebar({
   nativeFolderSupported,
   onChangeFolder,
   onCollapsedChange,
+  onCollapseAll,
   onCreateFolder,
-  onDeleteSelected,
+  onDeleteEntry,
   onExportCurrentFile,
   onExportWorkspace,
   onMovePath,
   onNewFile,
   onOpenFile,
-  onRenameSelected,
+  onRenameEntry,
+  onRefresh,
+  onSelectEntry,
   onSave,
   onSaveAs,
   onToggleDirectory,
@@ -173,7 +280,7 @@ export function FileSidebar({
     side === "right" ? "lg:fixed lg:right-0 lg:left-auto" : "lg:fixed lg:left-0 lg:right-auto";
   const sidebarDividerClass = side === "right" ? "lg:border-l" : "lg:border-r";
   const rootEntries = entriesByPath[""] ?? [];
-  const hasSelection = selectedPath !== null;
+
   const MobileToggleIcon = collapsed ? ChevronUp : ChevronDown;
   const toggleButtonLabel = isMobileViewport
     ? collapsed
@@ -191,129 +298,268 @@ export function FileSidebar({
     return destinationPath !== sourcePath && !destinationPath.startsWith(`${sourcePath}/`);
   };
 
-  const renderTree = (directoryPath = ""): ReactNode => {
-    const entries = entriesByPath[directoryPath] ?? [];
-
-    if (entries.length === 0) {
-      return null;
+  const treeRef = useRef<HTMLDivElement>(null);
+  const visible: BrowserTreeEntry[] = [];
+  function collect(directory: string) {
+    for (const entry of entriesByPath[directory] ?? []) {
+      visible.push(entry);
+      if (entry.kind === "directory" && expandedDirectories.includes(entry.path))
+        collect(entry.path);
     }
+  }
+  collect("");
+  const selected = visible.find((entry) => entry.path === selectedPath);
 
-    return entries.map((entry) => {
-      const isDirectory = entry.kind === "directory";
-      const isExpanded = expandedDirectories.includes(entry.path);
-      const isSelected = selectedPath === entry.path || currentFilePath === entry.path;
-      const isLoading = loadingPaths.includes(entry.path);
-      const isDropTarget = dropTargetPath === entry.path;
-      const indent = pathDepth(entry.path) * 0.75;
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  function focusSelection() {
+    requestAnimationFrame(() =>
+      treeRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus(),
+    );
+  }
 
-      return (
-        <div key={entry.path}>
-          <div
-            className={`flex items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
-              isDropTarget
-                ? "bg-primary/10 ring-1 ring-primary/40"
-                : isSelected
-                  ? "bg-muted"
-                  : "hover:bg-muted/60"
-            }`}
-            data-drop-target={isDropTarget}
-            data-testid={`tree-row-${entry.path}`}
-            onDragOver={(event) => {
-              if (!isDirectory) return;
-              if (!draggedPath || !isValidDropTarget(draggedPath, entry.path)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (dropTargetPath !== entry.path) {
-                setDropTargetPath(entry.path);
-              }
-            }}
-            onDragLeave={(event) => {
-              if (!isDirectory) return;
-              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-              if (dropTargetPath === entry.path) {
+  function navigate(event: KeyboardEvent, entry: BrowserTreeEntry, index: number) {
+    const expanded = expandedDirectories.includes(entry.path);
+    let target: number;
+    switch (event.key) {
+      case "F2":
+      case "Delete":
+      case "ContextMenu":
+        event.preventDefault();
+        event.stopPropagation();
+        onSelectEntry(entry);
+        if (event.key === "Delete") onDeleteEntry(entry);
+        else if (event.key === "F2") setRenaming(entry.path);
+        else setMenuPath(entry.path);
+        return;
+      case "ArrowUp":
+        target = index - 1;
+        break;
+      case "ArrowDown":
+        target = index + 1;
+        break;
+      case "Home":
+        target = 0;
+        break;
+      case "End":
+        target = visible.length - 1;
+        break;
+      case "ArrowLeft":
+        target = visible.findIndex(
+          (item) => item.path === entry.path.split("/").slice(0, -1).join("/"),
+        );
+        if (expanded) {
+          onToggleDirectory(entry.path);
+          target = index;
+        }
+        break;
+      case "ArrowRight":
+        target = index;
+        if (entry.kind === "directory" && !expanded) onToggleDirectory(entry.path);
+        else if (expanded && visible[index + 1]?.path.startsWith(`${entry.path}/`)) target++;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const next = visible[target];
+    if (next) {
+      onSelectEntry(next);
+      treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]')[target]?.focus();
+    }
+  }
+
+  const [creating, setCreating] = useState<string | null>(null);
+  function createFolder(parent: string) {
+    if (parent && !expandedDirectories.includes(parent)) onToggleDirectory(parent);
+    setCreating(parent);
+  }
+  function renderCreate(parent: string) {
+    if (creating !== parent) return null;
+    return (
+      <EntryNameInput
+        parent={parent}
+        onCancel={(restoreFocus) => {
+          setCreating(null);
+          if (restoreFocus) focusSelection();
+        }}
+        onSubmit={async (name) => {
+          await onCreateFolder(parent, name);
+          setCreating(null);
+          focusSelection();
+        }}
+      />
+    );
+  }
+
+  const renderTree = () => (
+    <div ref={treeRef} role="tree" aria-label="Files">
+      {renderCreate("")}
+      {visible.map((entry, index) => {
+        const isDirectory = entry.kind === "directory";
+        const isExpanded = expandedDirectories.includes(entry.path);
+        const isSelected = selectedPath === entry.path;
+        const active = currentFilePath === entry.path;
+        const isDropTarget = dropTargetPath === entry.path;
+        if (entry.path === renaming)
+          return (
+            <EntryNameInput
+              key={entry.path}
+              entry={entry}
+              parent={dirname(entry.path)}
+              onCancel={(restoreFocus) => {
+                setRenaming(null);
+                if (restoreFocus) focusSelection();
+              }}
+              onSubmit={async (name) => {
+                if (name !== entry.name) await onRenameEntry(entry, name);
+                setRenaming(null);
+                focusSelection();
+              }}
+            />
+          );
+        const depth = pathDepth(entry.path);
+        const Icon = isDirectory ? (isExpanded ? FolderOpen : Folder) : FileText;
+        const Chevron = isExpanded ? ChevronDown : ChevronRight;
+        return (
+          <Fragment key={entry.path}>
+            <div
+              role="none"
+              className={`group/row flex items-center rounded-sm ${isDropTarget ? "bg-primary/15 ring-1 ring-inset ring-primary/50" : isSelected ? "bg-primary/10" : "hover:bg-muted"}`}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                onSelectEntry(entry);
+                setMenuPath(entry.path);
+              }}
+              data-drop-target={isDropTarget}
+              data-testid={`tree-row-${entry.path}`}
+              onDragOver={(event) => {
+                if (!isDirectory) return;
+                if (!draggedPath || !isValidDropTarget(draggedPath, entry.path)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (dropTargetPath !== entry.path) {
+                  setDropTargetPath(entry.path);
+                }
+              }}
+              onDragLeave={(event) => {
+                if (!isDirectory) return;
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                if (dropTargetPath === entry.path) {
+                  setDropTargetPath(null);
+                }
+              }}
+              onDrop={(event) => {
+                if (!isDirectory) return;
+                const sourcePath = event.dataTransfer.getData("text/plain");
+                if (!sourcePath || !isValidDropTarget(sourcePath, entry.path)) return;
+                event.preventDefault();
+                event.stopPropagation();
                 setDropTargetPath(null);
-              }
-            }}
-            onDrop={(event) => {
-              if (!isDirectory) return;
-              const sourcePath = event.dataTransfer.getData("text/plain");
-              if (!sourcePath || !isValidDropTarget(sourcePath, entry.path)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setDropTargetPath(null);
-              onMovePath(sourcePath, entry.path);
-            }}
-            style={{ paddingLeft: `${0.5 + indent}rem` }}
-          >
-            {isDirectory ? (
+                onMovePath(sourcePath, entry.path);
+              }}
+            >
               <button
-                aria-label={`${isExpanded ? "Collapse" : "Expand"} ${entry.name}`}
-                className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-background"
-                data-testid={`tree-toggle-${entry.path}`}
-                onClick={() => onToggleDirectory(entry.path)}
+                role="treeitem"
+                aria-label={entry.name}
+                aria-level={depth}
+                aria-expanded={isDirectory ? isExpanded : undefined}
+                aria-selected={isSelected}
+                aria-current={active || undefined}
+                aria-busy={loadingPaths.includes(entry.path)}
+                tabIndex={isSelected || (!selected && index === 0) ? 0 : -1}
+                title={[entry.path, formatTimestamp(entry.updatedAt)].filter(Boolean).join(" · ")}
+                style={{ paddingLeft: 4 + (depth - 1) * 16 }}
+                className={`flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primary/60 lg:h-7 lg:text-[13px] ${active ? "font-semibold text-foreground" : "text-foreground/80"}`}
+                data-testid={`tree-entry-${entry.path}`}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("text/plain", entry.path);
+                  event.dataTransfer.effectAllowed = "move";
+                  setDraggedPath(entry.path);
+                }}
+                onDragEnd={() => {
+                  setDraggedPath(null);
+                  setDropTargetPath(null);
+                }}
+                onKeyDown={(event) => navigate(event, entry, index)}
+                onClick={() => {
+                  onSelectEntry(entry);
+                  if (isDirectory) onToggleDirectory(entry.path);
+                  else onOpenFile(entry.path);
+                }}
                 type="button"
               >
-                {isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="size-3.5 shrink-0 text-muted-foreground">
+                  {isDirectory && (
+                    <Chevron className="size-3.5" data-testid={`tree-toggle-${entry.path}`} />
+                  )}
+                </span>
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="truncate">{entry.name}</span>
+                {active && (
+                  <span
+                    className={`mr-2 ml-auto size-1.5 shrink-0 rounded-full ${hasUnsavedChanges ? "bg-orange-500" : "bg-primary/60"}`}
+                  />
                 )}
               </button>
-            ) : (
-              <span className="block h-6 w-6" />
-            )}
-
-            <button
-              className="min-w-0 flex-1 rounded-md px-1 py-1 text-left"
-              data-testid={`tree-entry-${entry.path}`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData("text/plain", entry.path);
-                event.dataTransfer.effectAllowed = "move";
-                setDraggedPath(entry.path);
-              }}
-              onDragEnd={() => {
-                setDraggedPath(null);
-                setDropTargetPath(null);
-              }}
-              onClick={() => {
-                if (isDirectory) {
-                  onToggleDirectory(entry.path);
-                  return;
-                }
-
-                onOpenFile(entry.path);
-              }}
-              type="button"
-            >
-              <div className="flex items-center gap-2">
-                {isDirectory ? (
-                  isExpanded ? (
-                    <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <DropdownMenu
+                open={menuPath === entry.path}
+                onOpenChange={(open) => {
+                  if (open) onSelectEntry(entry);
+                  setMenuPath(open ? entry.path : null);
+                }}
+              >
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Actions for ${entry.name}`}
+                    className="flex size-9 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-primary/10 lg:size-6 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100 lg:data-[state=open]:opacity-100"
+                  >
+                    <Ellipsis className="size-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  onCloseAutoFocus={(event) => event.preventDefault()}
+                >
+                  {isDirectory ? (
+                    <DropdownMenuItem onSelect={() => createFolder(entry.path)}>
+                      <FolderPlus />
+                      New folder
+                    </DropdownMenuItem>
                   ) : (
-                    <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  )
-                ) : (
-                  <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                )}
-                <span className="truncate text-sm font-medium text-foreground">{entry.name}</span>
-              </div>
-              {!isDirectory && entry.updatedAt !== null ? (
-                <div className="mt-1 pl-6 text-xs text-muted-foreground">
-                  {formatTimestamp(entry.updatedAt)}
-                </div>
-              ) : null}
-              {isDirectory && isLoading ? (
-                <div className="mt-1 pl-6 text-xs text-muted-foreground">Loading…</div>
-              ) : null}
-            </button>
-          </div>
-
-          {isDirectory && isExpanded ? renderTree(entry.path) : null}
-        </div>
-      );
-    });
-  };
+                    <DropdownMenuItem onSelect={() => onOpenFile(entry.path)}>
+                      <FileText />
+                      Open
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    data-testid="sidebar-rename"
+                    onSelect={() => setRenaming(entry.path)}
+                  >
+                    <PencilLine />
+                    Rename<span className="ml-auto pl-4 text-xs text-muted-foreground">F2</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="sidebar-delete"
+                    variant="destructive"
+                    onSelect={() => onDeleteEntry(entry)}
+                  >
+                    <Trash2 />
+                    Delete
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            {isDirectory && renderCreate(entry.path)}
+          </Fragment>
+        );
+      })}
+    </div>
+  );
 
   const renderCompactActionButtons = (direction: "column" | "row") => {
     const isRowLayout = direction === "row";
@@ -359,21 +605,36 @@ export function FileSidebar({
 
   const renderExpandedContent = () => (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-4 grid grid-cols-2 gap-2">
-        <Button data-testid="sidebar-new-file" onClick={onNewFile} type="button" variant="outline">
+      <div className="mb-2 flex items-center justify-between border-y border-border/60 py-1 text-muted-foreground">
+        <Button
+          aria-label="New file"
+          title="New file"
+          data-testid="sidebar-new-file"
+          onClick={onNewFile}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+        >
           <FilePlus2 className="h-4 w-4" />
-          New
         </Button>
         <Button
+          aria-label="New folder"
+          title="New folder"
           data-testid="sidebar-new-folder"
-          onClick={onCreateFolder}
+          onClick={() =>
+            createFolder(
+              selected?.kind === "directory" ? selected.path : dirname(selected?.path ?? ""),
+            )
+          }
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="icon-sm"
         >
           <FolderPlus className="h-4 w-4" />
-          Folder
         </Button>
         <Button
+          aria-label="Save file"
+          title="Save file"
           data-testid="sidebar-save"
           disabled={saveDisabled}
           onContextMenu={(event) => {
@@ -382,37 +643,23 @@ export function FileSidebar({
           }}
           onClick={onSave}
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="icon-sm"
         >
           <SaveButtonIcon hasUnsavedChanges={hasUnsavedChanges} />
-          Save
-        </Button>
-        <Button
-          data-testid="sidebar-rename"
-          disabled={!hasSelection}
-          onClick={onRenameSelected}
-          type="button"
-          variant="outline"
-        >
-          <PencilLine className="h-4 w-4" />
-          Rename
-        </Button>
-        <Button
-          data-testid="sidebar-delete"
-          disabled={!hasSelection}
-          onClick={onDeleteSelected}
-          type="button"
-          variant="outline"
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete
         </Button>
         {isOriginStorage ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button data-testid="sidebar-export" type="button" variant="outline">
+              <Button
+                aria-label="Export"
+                title="Export"
+                data-testid="sidebar-export"
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+              >
                 <Download className="h-4 w-4" />
-                Export
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
@@ -429,36 +676,37 @@ export function FileSidebar({
           </DropdownMenu>
         ) : (
           <Button
+            aria-label="Change folder"
+            title="Change folder"
             data-testid="sidebar-change-folder"
             disabled={!nativeFolderSupported}
             onClick={onChangeFolder}
             type="button"
-            variant="outline"
+            variant="ghost"
+            size="icon-sm"
           >
             <FolderOpen className="h-4 w-4" />
-            Change Folder
           </Button>
         )}
+        <Button
+          aria-label="Collapse all folders"
+          title="Collapse all folders"
+          onClick={onCollapseAll}
+          variant="ghost"
+          size="icon-sm"
+        >
+          <ChevronsDownUp className="size-4" />
+        </Button>
+        <Button
+          aria-label="Refresh files"
+          title="Refresh files"
+          onClick={onRefresh}
+          variant="ghost"
+          size="icon-sm"
+        >
+          <RefreshCw className="size-4" />
+        </Button>
       </div>
-
-      <div className="mb-4 border-b border-border/50 pb-4 text-sm">
-        <div className="flex items-center justify-between gap-3">
-          <span className="font-medium text-foreground">Current file</span>
-        </div>
-        <div className="mt-2 break-all text-muted-foreground" data-testid="current-file-name">
-          {currentFilePath ?? "Not saved yet"}
-        </div>
-        {storageMode === "native-folder" ? (
-          <div className="mt-2 text-xs text-muted-foreground" data-testid="native-folder-name">
-            {isInitializingRoot
-              ? "Loading folder…"
-              : folderName
-                ? `Folder: ${folderName}`
-                : "No native folder selected"}
-          </div>
-        ) : null}
-      </div>
-
       {errorMessage && !isInitializingRoot ? (
         <div
           className="mb-4 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
@@ -472,13 +720,12 @@ export function FileSidebar({
         <div className="border-b border-border/50 pb-4 text-sm text-muted-foreground">
           Native folder access is unavailable in this browser.
         </div>
-      ) : isInitializingRoot || (isLoadingRoot(loadingPaths) && rootEntries.length === 0) ? (
+      ) : isInitializingRoot ||
+        (loadingPaths.includes("") && rootEntries.length === 0 && creating === null) ? (
         <p className="text-sm text-muted-foreground">Loading files…</p>
-      ) : rootEntries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No files or folders yet.</p>
       ) : (
         <div
-          className="min-h-0 flex-1 overflow-auto rounded-xl px-1"
+          className="min-h-0 flex-1 overflow-auto"
           data-testid="tree-root-dropzone"
           onDragOver={(event) => {
             if (!draggedPath || !isValidDropTarget(draggedPath, "")) return;
@@ -503,22 +750,43 @@ export function FileSidebar({
             onMovePath(sourcePath, "");
           }}
         >
-          <div
-            className={`mb-2 flex items-center gap-2 rounded-xl border border-dashed px-3 py-2 text-sm transition-colors ${
+          <button
+            type="button"
+            onClick={() => onSelectEntry(null)}
+            className={`sticky top-0 z-10 mb-1 flex w-full items-center gap-2 rounded-sm px-1 py-1.5 text-xs transition-colors ${
               dropTargetPath === ""
-                ? "border-primary bg-primary/10 text-foreground"
-                : "border-border/60 bg-background/40 text-muted-foreground"
+                ? "bg-accent text-foreground"
+                : "bg-background text-muted-foreground hover:bg-muted"
             }`}
             data-drop-target={dropTargetPath === ""}
             data-testid="tree-root-row"
           >
             <FolderOpen className="h-4 w-4 shrink-0" />
-            <span className="font-medium">Root</span>
-            <span className="text-xs opacity-80">Drop here to move to the top level</span>
-          </div>
-          {renderTree("")}
+            <span
+              className="truncate font-medium"
+              data-testid={isOriginStorage ? undefined : "native-folder-name"}
+            >
+              {isOriginStorage ? "Workspace" : (folderName ?? "No native folder selected")}
+            </span>
+            {draggedPath && <span className="ml-auto">Move to root</span>}
+          </button>
+          {rootEntries.length === 0 && creating === null ? (
+            <p className="px-1 py-3 text-sm text-muted-foreground">No files or folders yet.</p>
+          ) : (
+            renderTree()
+          )}
         </div>
       )}
+      <div className="mt-auto flex items-center gap-2 border-t border-border/60 px-1 pt-3 text-xs text-muted-foreground">
+        <FileText className="size-3.5 shrink-0" />
+        <span
+          className="truncate"
+          title={currentFilePath ?? undefined}
+          data-testid="current-file-name"
+        >
+          {currentFilePath ?? "Not saved yet"}
+        </span>
+      </div>
     </div>
   );
 
@@ -561,13 +829,12 @@ export function FileSidebar({
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
-              <div className="mb-5 flex items-start justify-between gap-3 border-b border-border/50 pb-4">
+              <div className="mb-2 flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Workspace
-                  </div>
-                  <h2 className="mt-2 text-lg font-semibold text-foreground">Files</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">{storageLabel}</p>
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
+                    Explorer
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{storageLabel}</p>
                 </div>
 
                 <Button
@@ -593,7 +860,7 @@ export function FileSidebar({
   return (
     <aside
       className={`w-full shrink-0 bg-muted/30 transition-[width,padding] lg:top-0 lg:bottom-0 lg:z-20 lg:flex lg:h-screen lg:flex-col lg:overflow-hidden ${sidebarPositionClass} ${sidebarDividerClass} ${
-        collapsed ? "px-1 py-3 lg:w-14" : "px-4 py-5 lg:w-80"
+        collapsed ? "px-1 py-3 lg:w-14" : "px-3 py-4 lg:w-80"
       }`}
       data-collapsed={collapsed}
       data-mobile-layout="sidebar"
@@ -602,9 +869,7 @@ export function FileSidebar({
     >
       <div
         className={`flex gap-3 ${
-          collapsed
-            ? "justify-center"
-            : "mb-5 items-start justify-between border-b border-border/50 pb-4"
+          collapsed ? "justify-center" : "mb-3 items-center justify-between"
         }`}
       >
         <Button
@@ -620,11 +885,10 @@ export function FileSidebar({
 
         {!collapsed ? (
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Workspace
-            </div>
-            <h2 className="mt-2 text-lg font-semibold text-foreground">Files</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{storageLabel}</p>
+            <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
+              Explorer
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{storageLabel}</p>
           </div>
         ) : null}
       </div>
@@ -632,8 +896,4 @@ export function FileSidebar({
       {collapsed ? renderCompactActionButtons("column") : renderExpandedContent()}
     </aside>
   );
-}
-
-function isLoadingRoot(loadingPaths: string[]) {
-  return loadingPaths.includes("");
 }

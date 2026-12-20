@@ -18,7 +18,6 @@ PACKAGES=(
   "packages/underwritten-bridge-contract"
   "packages/underwritten-bridge"
   "apps/cli"
-  "apps/mcp"
 )
 
 for dir in "${PACKAGES[@]}"; do

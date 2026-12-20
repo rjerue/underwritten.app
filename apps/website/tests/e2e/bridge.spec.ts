@@ -18,19 +18,19 @@ async function openBridgePanel(page: Page) {
 
 async function setBridgePortOverride(page: Page, port: number) {
   await page.addInitScript((nextPort) => {
-    window.localStorage.setItem("underwritten.mcp.bridgePorts", JSON.stringify([nextPort]));
+    window.localStorage.setItem("underwritten.bridgePorts", JSON.stringify([nextPort]));
   }, port);
 }
 
 async function waitForBridgeUi(page: Page) {
   await openBridgePanel(page);
-  await page.getByTestId("mcp-enabled-toggle").click();
+  await page.getByTestId("bridge-enabled-toggle").click();
   await expect(page.getByText("Connected to local bridge")).toBeVisible({
     timeout: 15_000,
   });
 }
 
-test.describe("mcp bridge integration", () => {
+test.describe("local bridge integration", () => {
   let bridge: StartedUnderwrittenBridge;
 
   test.beforeEach(async () => {
@@ -67,7 +67,7 @@ test.describe("mcp bridge integration", () => {
       });
 
     await bridge.service.callTool("replace_current_document", {
-      markdown: "# MCP Bridge\n\nUpdated from bridge",
+      markdown: "# Local Bridge\n\nUpdated from bridge",
     });
 
     await expect(page.getByTestId("bridge-update-flashbar")).toBeVisible();
@@ -92,7 +92,7 @@ test.describe("mcp bridge integration", () => {
     });
 
     await page.getByTestId("mode-raw").click();
-    await expect(rawMode(page)).toHaveValue("# MCP Bridge\n\nUpdated from bridge");
+    await expect(rawMode(page)).toHaveValue("# Local Bridge\n\nUpdated from bridge");
 
     await bridge.service.callTool("save_document", { path: "bridge-note" });
     await expect

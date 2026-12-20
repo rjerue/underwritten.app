@@ -24,7 +24,6 @@ type BridgeConnection = {
 };
 
 export type BridgePanelState = {
-  configSnippet: string;
   currentSessionId: string;
   enabled: boolean;
   errorMessage: string | null;
@@ -43,20 +42,7 @@ type UseUnderwrittenBridgeOptions = {
   }) => BridgeSessionState;
 };
 
-const bridgeConfigSnippet = JSON.stringify(
-  {
-    mcpServers: {
-      underwritten: {
-        args: ["-y", "underwritten-mcp"],
-        command: "npx",
-      },
-    },
-  },
-  null,
-  2,
-);
-
-const bridgePortOverrideStorageKey = "underwritten.mcp.bridgePorts";
+const bridgePortOverrideStorageKey = "underwritten.bridgePorts";
 
 async function fetchWithTimeout(input: URL | string, init?: RequestInit, timeoutMs = 350) {
   const controller = new AbortController();
@@ -475,7 +461,6 @@ export function useUnderwrittenBridge({
     const primary = connected[0] ?? paired[0] ?? null;
 
     return {
-      configSnippet: bridgeConfigSnippet,
       currentSessionId: sessionIdRef.current,
       enabled,
       errorMessage: connections.find((connection) => connection.error)?.error ?? null,
@@ -488,7 +473,7 @@ export function useUnderwrittenBridge({
             ? "reachable"
             : "unreachable",
       statusLabel: !enabled
-        ? "MCP integration is turned off"
+        ? "CLI bridge is turned off"
         : connected.length > 0
           ? "Connected to local bridge"
           : connections.length > 0

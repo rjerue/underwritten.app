@@ -3,7 +3,9 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
+:root,
+[data-palette="light"] {
+  --tab-accent: #35699a;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -28,7 +30,9 @@
   --font-mono: "SF Mono", "JetBrains Mono", monospace;
 }
 
-.dark {
+.dark,
+[data-palette="dark"] {
+  --tab-accent: #90b9e8;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.85 0 0);
   --card: oklch(0.145 0 0);
@@ -48,6 +52,98 @@
   --border: oklch(0.22 0 0);
   --input: oklch(0.22 0 0);
   --ring: oklch(0.439 0 0);
+}
+
+[data-palette="paper"] {
+  --background: #fbf6eb;
+  --foreground: #3e3328;
+  --popover: #fffbf3;
+  --primary: #804629;
+  --muted: #f3ebdc;
+  --muted-foreground: #736351;
+  --accent: #eddfc9;
+  --border: #e2d5c0;
+  --tab-accent: #a4562a;
+}
+
+[data-palette="sage"] {
+  --background: #f2f6ee;
+  --foreground: #23392e;
+  --popover: #f9fbf6;
+  --primary: #326047;
+  --muted: #e6eee2;
+  --muted-foreground: #526958;
+  --accent: #d8e7d8;
+  --border: #cfdece;
+  --tab-accent: #367752;
+}
+
+[data-palette="midnight"] {
+  --background: #101828;
+  --foreground: #dce6f8;
+  --popover: #192338;
+  --primary: #aacaff;
+  --muted: #1d2a41;
+  --muted-foreground: #9daec9;
+  --accent: #293c59;
+  --border: #2b3b54;
+  --tab-accent: #78aaff;
+}
+
+[data-palette="nord"] {
+  --background: #2e3440;
+  --foreground: #eceff4;
+  --popover: #3b4252;
+  --primary: #8fbcbb;
+  --muted: #3b4252;
+  --muted-foreground: #b9c5d8;
+  --accent: #434c5e;
+  --border: #4c566a;
+  --tab-accent: #88c0d0;
+}
+
+[data-palette="dracula"] {
+  --background: #282a36;
+  --foreground: #f8f8f2;
+  --popover: #21222c;
+  --primary: #bd93f9;
+  --muted: #343746;
+  --muted-foreground: #b4bddb;
+  --accent: #44475a;
+  --border: #50546a;
+  --tab-accent: #ff79c6;
+}
+
+[data-palette="plum"] {
+  --background: #251e2b;
+  --foreground: #f1e5ee;
+  --popover: #32283b;
+  --primary: #e6b7dc;
+  --muted: #392e41;
+  --muted-foreground: #bdaac4;
+  --accent: #4b3753;
+  --border: #503e58;
+  --tab-accent: #d99ecb;
+}
+
+html[data-palette]:not([data-palette="light"], [data-palette="dark"]) {
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --primary-foreground: var(--background);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --input: var(--border);
+  --ring: var(--tab-accent);
+}
+
+.theme-swatch {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--background) 55%, var(--tab-accent) 55%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
 }
 
 @theme {

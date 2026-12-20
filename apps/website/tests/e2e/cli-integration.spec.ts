@@ -15,13 +15,13 @@ async function openBridgePanel(page: Page) {
 
 async function setBridgePortOverride(page: Page, port: number) {
   await page.addInitScript((nextPort) => {
-    window.localStorage.setItem("underwritten.mcp.bridgePorts", JSON.stringify([nextPort]));
+    window.localStorage.setItem("underwritten.bridgePorts", JSON.stringify([nextPort]));
   }, port);
 }
 
 async function waitForBridgeUi(page: Page) {
   await openBridgePanel(page);
-  await page.getByTestId("mcp-enabled-toggle").click();
+  await page.getByTestId("bridge-enabled-toggle").click();
   await expect(page.getByText("Connected to local bridge")).toBeVisible({
     timeout: 15_000,
   });

@@ -450,6 +450,30 @@ export async function readFile(
   return decodeTextFileContent(await file.arrayBuffer(), normalizedPath);
 }
 
+// Existing documents must never create a missing file or parent directory. Writes are
+// staged until close(), so validate the live contents just before committing the swap.
+export async function updateExistingFile(
+  mode: FileStorageMode,
+  nativeDirectoryHandle: FileSystemDirectoryHandle | null,
+  filePath: string,
+  content: string,
+  canCommit: (diskContent: string) => boolean,
+) {
+  const directory = await getDirectoryHandleAtPath(mode, nativeDirectoryHandle, dirname(filePath));
+  const handle = await directory.getFileHandle(basename(filePath));
+  const writable = await handle.createWritable();
+  let commit = false;
+  try {
+    await writable.write(content);
+    const file = await handle.getFile();
+    commit = canCommit(decodeTextFileContent(await file.arrayBuffer(), filePath));
+  } finally {
+    if (!commit) await writable.abort();
+  }
+  if (commit) await writable.close();
+  return commit;
+}
+
 export async function writeFile(
   mode: FileStorageMode,
   nativeDirectoryHandle: FileSystemDirectoryHandle | null,

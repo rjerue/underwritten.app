@@ -1,12 +1,26 @@
 # Underwritten
 
-Underwritten is a browser-first markdown editor with a companion MCP bridge. The web app owns the editor and workspace state. The published `underwritten-mcp` package lets external MCP clients connect to that live browser session through a local bridge process.
+Underwritten is a browser-first Markdown editor. Store drafts in your browser or work with files in a local folder.
+
+## Working with agents
+
+In **Settings → File Storage**, select **Native Folder** and choose your notes folder. Open that same folder in your agent harness and let it edit the Markdown files directly. Save any pending edits before handing a file over: the harness sees the files on disk, not unsaved text in your tab. No CLI or bridge is needed.
+
+For saved files in **Origin Storage**, open **Settings → Agent Bridge → Enable WebMCP** in a supported browser. A browser agent can call `underwritten_list` (optional directory `path`), `underwritten_read` (`path`), and `underwritten_write` (`path`, `content`). Omit `expectedContent` to create a new file; to replace a file, send its exact previously read text as `expectedContent`. Resolve unsaved edits first. Enabling this grants access to all saved browser files, not native folders or unsaved text. Access ends when you turn it off, reload, or change storage mode. No CLI or local server is required.
+
+For access to the live editor from a terminal, install the optional [Underwritten CLI](apps/cli/README.md). Turn on **Settings → Agent Bridge → Enable CLI bridge**, leave the tab open, then run:
+
+```bash
+underwritten workspace status
+underwritten document get
+```
+
+The CLI starts the local bridge automatically. Leave the bridge off if your agent only needs files on disk.
 
 ## Apps
 
 - `apps/website`: the Underwritten web app and PWA
 - `apps/cli`: the `underwritten` CLI for agent and terminal use
-- `apps/mcp`: the published `underwritten-mcp` package
 
 ## Packages
 
@@ -35,12 +49,6 @@ Run the website:
 
 ```bash
 vp run website#dev
-```
-
-Run the MCP bridge from source in another terminal:
-
-```bash
-vp dlx tsx apps/mcp/src/cli.ts
 ```
 
 ## Validation

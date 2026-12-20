@@ -286,26 +286,9 @@ test.describe("editor core flows", () => {
     await expect(page.getByText("**bold**")).toBeVisible();
     await expect(page.getByText("| Name | Role |")).toBeVisible();
     await expect(page.getByText("[Docs](https://example.com)")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Using Agents & MCP" })).toBeVisible();
-    await expect(page.getByTestId("mcp-client-select")).toHaveValue("codex");
-    await expect(
-      page.getByText("codex mcp add underwritten -- npx -y underwritten-mcp"),
-    ).toBeVisible();
-    await page.getByTestId("mcp-client-select").selectOption("claude-code");
-    await expect(page.getByTestId("mcp-client-select")).toHaveValue("claude-code");
-    await expect(page.getByText('"type": "stdio"')).toBeVisible();
-    await expect(page.getByText('"command": "npx"')).toBeVisible();
-    await expect(
-      page.getByText("Add this to a project-level .mcp.json file in Claude Code."),
-    ).toBeVisible();
-    await page.getByTestId("mcp-client-select").selectOption("kiro");
-    await expect(page.getByTestId("mcp-client-select")).toHaveValue("kiro");
-    await expect(page.getByText('"disabled": false')).toBeVisible();
-    await expect(page.getByText(".kiro/settings/mcp.json")).toBeVisible();
-    await page.getByTestId("mcp-client-select").selectOption("opencode");
-    await expect(page.getByTestId("mcp-client-select")).toHaveValue("opencode");
-    await expect(page.getByText('"$schema": "https://opencode.ai/config.json"')).toBeVisible();
-    await expect(page.getByText('"command": ["npx", "-y", "underwritten-mcp"]')).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Working with agents" })).toBeVisible();
+    await expect(page.getByText("Open the same folder")).toBeVisible();
+    await expect(page.getByText("underwritten workspace status")).toBeVisible();
     await expect(page.getByText("Problems? File an issue on github")).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Problems? File an issue on github" }),
@@ -746,9 +729,7 @@ test.describe("editor core flows", () => {
     expect(metrics?.distanceFromCenter ?? Number.POSITIVE_INFINITY).toBeLessThan(140);
   });
 
-  test("sidebar saves files and warns before loading another file over unsaved work", async ({
-    page,
-  }) => {
+  test("tabs retain unsaved work and warn only before discarding it", async ({ page }) => {
     await gotoEditor(page, createDraft([""]));
 
     await editor(page).click();
@@ -770,22 +751,21 @@ test.describe("editor core flows", () => {
     await editor(page).click();
     await page.keyboard.type("Unsaved buffer");
 
+    await page.getByTestId("tree-entry-alpha-note.md").click();
+    await page.getByRole("tab", { name: "Untitled", exact: true }).click();
+    const close = page.getByRole("button", { name: "Close Untitled", exact: true });
     page.once("dialog", async (dialog) => {
       expect(dialog.type()).toBe("confirm");
       await dialog.dismiss();
     });
-    await page.getByTestId("tree-entry-alpha-note.md").click();
-
+    await close.click();
     await page.getByTestId("mode-raw").click();
     await expect(rawMode(page)).toHaveValue(/Unsaved buffer/);
-    await expect(page.getByTestId("current-file-name")).toContainText("Not saved yet");
-
-    await page.getByTestId("mode-write").click();
     page.once("dialog", async (dialog) => {
       expect(dialog.type()).toBe("confirm");
       await dialog.accept();
     });
-    await page.getByTestId("tree-entry-alpha-note.md").click();
+    await close.click();
 
     await page.getByTestId("mode-raw").click();
     await expect(rawMode(page)).toHaveValue(/First draft/);
@@ -899,23 +879,24 @@ test.describe("editor core flows", () => {
       .toBe("Autosaved content");
   });
 
-  test("mcp integration can be turned on from settings and persists across reload", async ({
-    page,
-  }) => {
-    await gotoEditor(page, createDraft(["MCP toggle"]));
+  test("CLI bridge can be turned on from settings and persists across reload", async ({ page }) => {
+    await gotoEditor(page, createDraft(["Bridge toggle"]));
 
     await page.getByTestId("open-settings").click();
     await page.getByTestId("settings-section-bridge").click();
-    await expect(page.getByTestId("mcp-enabled-toggle")).toHaveAttribute("aria-checked", "false");
-    await expect(page.getByText("MCP integration is turned off")).toBeVisible();
+    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(page.getByText("CLI bridge is turned off")).toBeVisible();
 
-    await page.getByTestId("mcp-enabled-toggle").click();
-    await expect(page.getByTestId("mcp-enabled-toggle")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("bridge-enabled-toggle").click();
+    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute("aria-checked", "true");
 
     await page.reload();
     await page.getByTestId("open-settings").click();
     await page.getByTestId("settings-section-bridge").click();
-    await expect(page.getByTestId("mcp-enabled-toggle")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute("aria-checked", "true");
   });
 
   test("clean files auto-update when the on-disk version changes", async ({ page }) => {
@@ -1029,14 +1010,81 @@ test.describe("editor core flows", () => {
       .toBe("Local draft override");
   });
 
+  test("explorer navigates without changing the active document until Enter", async ({ page }) => {
+    await gotoEditor(page, createDraft([""], { title: "" }));
+    await writeWorkspaceFile(page, "a.md", "First");
+    await writeWorkspaceFile(page, "b.md", "Second");
+    await page.getByRole("button", { name: "Refresh files" }).click();
+    const tree = page.getByRole("tree");
+    const first = tree.getByRole("treeitem", { name: "a.md" });
+    const second = tree.getByRole("treeitem", { name: "b.md" });
+    await first.click();
+    await expect(first).toHaveAttribute("aria-current", "true");
+    await first.press("ArrowDown");
+    await expect(second).toBeFocused();
+    await expect(second).toHaveAttribute("aria-selected", "true");
+    await expect(first).toHaveAttribute("aria-selected", "false");
+    await expect(first).toHaveAttribute("aria-current", "true");
+    await second.press("Enter");
+    await expect(second).toHaveAttribute("aria-current", "true");
+    await second.press("ArrowUp");
+    await expect(first).toBeFocused();
+  });
+
+  async function createFolder(page: Page, name: string) {
+    await page.getByTestId("sidebar-new-folder").click();
+    const input = page.getByRole("textbox", { name: "Folder name" });
+    await input.fill(name);
+    await input.press("Enter");
+    await expect(input).toHaveCount(0);
+  }
+
+  test("explorer creates nested folders inline and collapses them", async ({ page }) => {
+    await gotoEditor(page, createDraft(["Keep writing"]));
+    await createFolder(page, "notes");
+    await createFolder(page, "daily");
+    const parent = page.getByTestId("tree-entry-notes");
+    const child = page.getByTestId("tree-entry-notes/daily");
+    await expect(child).toBeVisible();
+    await page.getByRole("button", { name: "Collapse all folders" }).click();
+    await expect(child).toHaveCount(0);
+    await parent.press("ArrowRight");
+    await parent.press("ArrowRight");
+    await expect(child).toBeFocused();
+    await child.press("ArrowLeft");
+    await expect(parent).toBeFocused();
+    await page.getByTestId("sidebar-new-folder").click();
+    const input = page.getByRole("textbox", { name: "Folder name" });
+    await input.fill("../bad");
+    await input.press("Enter");
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await input.fill("daily");
+    await input.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("already exists");
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await expect(editor(page)).toContainText("Keep writing");
+  });
+
+  test("mobile explorer can rename from row actions without opening the file", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 720 });
+    await gotoEditor(page, createDraft(["Draft remains open"]));
+    await writeWorkspaceFile(page, "example.md", "Other file");
+    await page.getByTestId("sidebar-toggle").click();
+    await page.getByRole("button", { name: "Refresh files" }).click();
+    await page.getByRole("button", { name: "Actions for example.md" }).click();
+    await page.getByTestId("sidebar-rename").click();
+    const input = page.getByRole("textbox", { name: "Rename" });
+    await input.fill("revised.md");
+    await page.getByRole("button", { name: "Confirm name" }).click();
+    await expect(page.getByTestId("tree-entry-revised.md")).toBeVisible();
+    await expect(editor(page)).toContainText("Draft remains open");
+  });
+
   test("file browser renders as a tree and supports folders", async ({ page }) => {
     await gotoEditor(page, createDraft(["Tree draft"]));
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("notes");
-    });
-    await page.getByTestId("sidebar-new-folder").click();
+    await createFolder(page, "notes");
 
     await expect(page.getByTestId("tree-entry-notes")).toBeVisible();
     await expect(page.getByTestId("tree-toggle-notes")).toBeVisible();
@@ -1145,11 +1193,7 @@ test.describe("editor core flows", () => {
   test("sidebar can rename and delete selected files and folders", async ({ page }) => {
     await gotoEditor(page, createDraft(["Rename and delete"]));
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("notes");
-    });
-    await page.getByTestId("sidebar-new-folder").click();
+    await createFolder(page, "notes");
     await page.getByTestId("tree-entry-notes").click();
 
     page.once("dialog", async (dialog) => {
@@ -1160,21 +1204,20 @@ test.describe("editor core flows", () => {
     await expect(page.getByTestId("tree-entry-notes/draft-one.md")).toBeVisible();
 
     await page.getByTestId("tree-entry-notes/draft-one.md").click();
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("notes/renamed-draft");
-    });
-    await page.getByTestId("sidebar-rename").click();
+    await page.getByTestId("tree-entry-notes/draft-one.md").press("F2");
+    const rename = page.getByRole("textbox", { name: "Rename" });
+    await expect(rename).toHaveValue("draft-one.md");
+    await rename.fill("renamed-draft");
+    await rename.press("Enter");
     await expect(page.getByTestId("tree-entry-notes/renamed-draft.md")).toBeVisible();
     await expect(page.getByTestId("tree-entry-notes/draft-one.md")).toHaveCount(0);
     await expect(page.getByTestId("current-file-name")).toContainText("notes/renamed-draft.md");
 
     await page.getByTestId("tree-entry-notes").click();
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("projects");
-    });
-    await page.getByTestId("sidebar-rename").click();
+    await page.getByTestId("tree-entry-notes").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await rename.fill("projects");
+    await rename.press("Enter");
     await expect(page.getByTestId("tree-entry-projects")).toBeVisible();
     await expect(page.getByTestId("current-file-name")).toContainText("projects/renamed-draft.md");
     await page.getByTestId("tree-entry-projects").click();
@@ -1185,7 +1228,7 @@ test.describe("editor core flows", () => {
       expect(dialog.type()).toBe("confirm");
       await dialog.accept();
     });
-    await page.getByTestId("sidebar-delete").click();
+    await page.getByTestId("tree-entry-projects/renamed-draft.md").press("Delete");
     await expect(page.getByTestId("tree-entry-projects/renamed-draft.md")).toHaveCount(0);
     await expect(page.getByTestId("current-file-name")).toContainText("Not saved yet");
   });
@@ -1193,11 +1236,7 @@ test.describe("editor core flows", () => {
   test("file tree supports drag and drop moves", async ({ page }) => {
     await gotoEditor(page, createDraft(["Drag me"]));
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("notes");
-    });
-    await page.getByTestId("sidebar-new-folder").click();
+    await createFolder(page, "notes");
     await page.getByTestId("tree-entry-notes").click();
 
     page.once("dialog", async (dialog) => {
@@ -1208,11 +1247,8 @@ test.describe("editor core flows", () => {
     await expect(page.getByTestId("current-file-name")).toContainText("notes/drag-me.md");
     await expect(page.getByTestId("tree-entry-notes/drag-me.md")).toBeVisible();
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("archive");
-    });
-    await page.getByTestId("sidebar-new-folder").click();
+    await page.getByTestId("tree-root-row").click();
+    await createFolder(page, "archive");
     await expect(page.getByTestId("tree-entry-archive")).toBeVisible();
 
     await page
@@ -1227,11 +1263,7 @@ test.describe("editor core flows", () => {
   test("file tree exposes a root drop target and can move files back to root", async ({ page }) => {
     await gotoEditor(page, createDraft(["Back to root"]));
 
-    page.once("dialog", async (dialog) => {
-      expect(dialog.type()).toBe("prompt");
-      await dialog.accept("notes");
-    });
-    await page.getByTestId("sidebar-new-folder").click();
+    await createFolder(page, "notes");
     await expect(page.getByTestId("tree-root-row")).toBeVisible();
     await page.getByTestId("tree-entry-notes").click();
 

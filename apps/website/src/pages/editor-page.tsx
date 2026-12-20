@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { strToU8, zipSync } from "fflate";
 import {
@@ -20,7 +28,8 @@ import {
   Text,
   Transforms,
 } from "slate";
-import { withHistory } from "slate-history";
+import { HistoryEditor, withHistory } from "slate-history";
+import { DocumentTabs } from "../components/document-tabs";
 import { type RenderElementProps, type RenderLeafProps, ReactEditor, withReact } from "slate-react";
 import { Image as ImageIcon, Link2, Settings2, X } from "lucide-react";
 
@@ -51,7 +60,7 @@ import {
   blankDocumentValue,
   defaultAppearance,
   defaultAutosaveEnabled,
-  defaultMcpEnabled,
+  defaultBridgeEnabled,
   defaultPageWidthMode,
   defaultShowLineNumbers,
   defaultSidebarCollapsed,
@@ -116,10 +125,12 @@ import {
   supportsNativeDirectoryAccess,
   type BrowserTreeEntry,
   type FileStorageMode,
+  updateExistingFile,
   writeFile,
 } from "../lib/file-system";
 import { cn } from "../lib/utils";
-import { useUnderwrittenBridge } from "../mcp/bridge-client";
+import { useWebMCP } from "../lib/webmcp";
+import { useUnderwrittenBridge } from "../bridge/bridge-client";
 
 function triggerBlobDownload(blob: Blob, fileName: string) {
   const objectUrl = window.URL.createObjectURL(blob);
@@ -958,8 +969,9 @@ export function EditorPage() {
   const [autosaveEnabled, setAutosaveEnabled] = useState(
     initialWorkspace?.autosaveEnabled ?? defaultAutosaveEnabled,
   );
+  const [webEnabled, setWebEnabled] = useState(false);
   const [bridgeEnabled, setBridgeEnabled] = useState(
-    initialWorkspace?.bridgeEnabled ?? defaultMcpEnabled,
+    initialWorkspace?.bridgeEnabled ?? defaultBridgeEnabled,
   );
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(
     initialWorkspace?.currentFileName ?? null,
@@ -1325,11 +1337,14 @@ export function EditorPage() {
     };
   }, []);
 
+  const pendingListings = useRef(new Map<string, { background: boolean }>());
+
   const loadDirectoryEntries = useCallback(
     async (
       directoryPath = "",
       modeOverride?: FileStorageMode,
       nativeHandleOverride?: FileSystemDirectoryHandle | null,
+      background = false,
     ) => {
       const effectiveMode = modeOverride ?? fileStorageMode;
       const effectiveNativeHandle = nativeHandleOverride ?? nativeDirectoryHandle;
@@ -1338,18 +1353,37 @@ export function EditorPage() {
         return;
       }
 
-      setLoadingDirectoryPaths((previous) =>
-        previous.includes(directoryPath) ? previous : [...previous, directoryPath],
-      );
+      const pending = pendingListings.current;
+      if (background && pending.get(directoryPath)?.background === false) return;
+      const request = { background };
+      pending.set(directoryPath, request);
+      if (!background) {
+        setLoadingDirectoryPaths((previous) =>
+          previous.includes(directoryPath) ? previous : [...previous, directoryPath],
+        );
+      }
 
       try {
         const entries = await listDirectory(effectiveMode, effectiveNativeHandle, directoryPath);
-        setTreeEntriesByPath((previous) => ({
-          ...previous,
-          [directoryPath]: entries,
-        }));
-        setFileError(null);
+        if (pending.get(directoryPath) !== request) return;
+        setTreeEntriesByPath((previous) => {
+          const existing = previous[directoryPath];
+          if (
+            existing?.length === entries.length &&
+            existing.every(
+              (entry, index) =>
+                entry.path === entries[index].path &&
+                entry.kind === entries[index].kind &&
+                entry.updatedAt === entries[index].updatedAt,
+            )
+          ) {
+            return previous;
+          }
+          return { ...previous, [directoryPath]: entries };
+        });
+        if (!background) setFileError(null);
       } catch (error) {
+        if (pending.get(directoryPath) !== request || background) return;
         setTreeEntriesByPath((previous) => ({
           ...previous,
           [directoryPath]: [],
@@ -1364,29 +1398,48 @@ export function EditorPage() {
           setFileError(getErrorMessage(error));
         }
       } finally {
-        setLoadingDirectoryPaths((previous) => previous.filter((path) => path !== directoryPath));
+        if (pending.get(directoryPath) === request) {
+          pending.delete(directoryPath);
+          if (!background) {
+            setLoadingDirectoryPaths((previous) =>
+              previous.filter((path) => path !== directoryPath),
+            );
+          }
+        }
       }
     },
     [fileStorageMode, nativeDirectoryHandle, nativeDirectoryReady],
   );
 
   useEffect(() => {
+    const pending = pendingListings.current;
+    setLoadingDirectoryPaths([]);
     void loadDirectoryEntries("");
+    return () => pending.clear();
   }, [loadDirectoryEntries]);
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      const directoryPaths = new Set(["", ...expandedDirectories]);
-
-      for (const directoryPath of directoryPaths) {
-        void loadDirectoryEntries(directoryPath);
+    if (fileStorageMode === "native-folder" && !nativeDirectoryHandle) return;
+    const expanded = new Set(expandedDirectories);
+    // Collapsing a parent retains its descendants' expansion state.
+    const visiblePaths = ["", ...expanded].filter((path) => {
+      for (let parent = dirname(path); parent; parent = dirname(parent)) {
+        if (!expanded.has(parent)) return false;
       }
-    }, 5000);
-
+      return true;
+    });
+    const refresh = () => {
+      for (const path of visiblePaths) {
+        void loadDirectoryEntries(path, undefined, undefined, true);
+      }
+    };
+    const intervalId = window.setInterval(refresh, 5000);
+    window.addEventListener("focus", refresh);
     return () => {
+      window.removeEventListener("focus", refresh);
       window.clearInterval(intervalId);
     };
-  }, [expandedDirectories, loadDirectoryEntries]);
+  }, [expandedDirectories, fileStorageMode, loadDirectoryEntries, nativeDirectoryHandle]);
 
   const ensureEditorContent = useCallback(() => {
     if (editor.children.length === 0) {
@@ -1539,6 +1592,9 @@ export function EditorPage() {
     }
   }, [editor, viewMode, value]);
 
+  // Restoring a tab, opening a file and starting a new draft all replace Slate's document.
+  // A path alone cannot distinguish two untitled tabs.
+  const documentEpoch = useRef(0);
   const replaceEditorDocument = useCallback(
     (
       nextTitle: string,
@@ -1546,6 +1602,7 @@ export function EditorPage() {
       nextTables: TableData[],
       nextCodeBlocks: CodeBlockData[],
     ) => {
+      documentEpoch.current++;
       const normalizedValue = normalizeDocumentValue(nextValue);
       const childPaths = Array.from(Node.children(editor, []))
         .map(([, path]) => path)
@@ -1553,22 +1610,24 @@ export function EditorPage() {
       codeBlocksRef.current = nextCodeBlocks;
       tablesRef.current = nextTables;
 
-      Editor.withoutNormalizing(editor, () => {
-        try {
-          ReactEditor.blur(editor);
-        } catch {
-          // Raw/read mode may not have a mounted Slate DOM node to blur.
-        }
-        Transforms.deselect(editor);
+      HistoryEditor.withoutSaving(editor, () =>
+        Editor.withoutNormalizing(editor, () => {
+          try {
+            ReactEditor.blur(editor);
+          } catch {
+            // Raw/read mode may not have a mounted Slate DOM node to blur.
+          }
+          Transforms.deselect(editor);
 
-        for (const path of childPaths) {
-          Transforms.removeNodes(editor, { at: path });
-        }
+          for (const path of childPaths) {
+            Transforms.removeNodes(editor, { at: path });
+          }
 
-        Transforms.insertNodes(editor, normalizedValue, { at: [0] });
-        Transforms.select(editor, Editor.start(editor, [0]));
-      });
-
+          Transforms.insertNodes(editor, normalizedValue, { at: [0] });
+          Transforms.select(editor, Editor.start(editor, [0]));
+        }),
+      );
+      editor.history = { undos: [], redos: [] };
       setShowTableSelector(false);
       setTitle(nextTitle);
       setCodeBlocks(nextCodeBlocks);
@@ -1628,15 +1687,137 @@ export function EditorPage() {
     });
   }, []);
 
-  const confirmNavigateAwayFromUnsaved = useCallback(() => {
-    if (!hasUnsavedChanges) {
-      return true;
+  // The active slot is null: Slate owns that document. Park only inactive buffers.
+  type BufferState = {
+    path: string | null;
+    title: string;
+    value: Descendant[];
+    tables: TableData[];
+    codeBlocks: CodeBlockData[];
+    viewMode: ViewMode;
+    documentFormat: DocumentFormat;
+    dirty: boolean;
+    lastSavedFingerprint: string | null;
+    lastSavedMarkdown: string | null;
+    history?: typeof editor.history;
+    scroll: number;
+  };
+  const [buffers, setBuffers] = useState<(BufferState | null)[]>(() => {
+    try {
+      const session = JSON.parse(sessionStorage.getItem("underwritten.tabs.v1") || "null");
+      if (
+        session?.mode === fileStorageMode &&
+        session.path === currentFilePath &&
+        Array.isArray(session.items) &&
+        session.items.filter((b: unknown) => b === null).length === 1
+      )
+        return session.items;
+    } catch {
+      /* Storage may be disabled. */
     }
-
-    return window.confirm(
-      "You have unsaved changes in the current file. Open another file anyway?",
+    return [null];
+  });
+  const activeIndex = buffers.indexOf(null);
+  const pendingOpen = useRef(0);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        "underwritten.tabs.v1",
+        JSON.stringify({ mode: fileStorageMode, path: currentFilePath, items: buffers }, (key, v) =>
+          key === "history" ? undefined : v,
+        ),
+      );
+    } catch {
+      setFileError("Could not back up open tabs. Save your work before reloading.");
+    }
+  }, [buffers, currentFilePath, fileStorageMode]);
+  const snapshot = (): BufferState => ({
+    path: currentFilePath,
+    title,
+    value,
+    tables,
+    codeBlocks,
+    viewMode,
+    documentFormat,
+    dirty: hasUnsavedChanges,
+    lastSavedFingerprint,
+    lastSavedMarkdown,
+    history: editor.history,
+    scroll: window.scrollY,
+  });
+  const capture = useRef(snapshot);
+  useLayoutEffect(() => {
+    capture.current = snapshot;
+  });
+  function park() {
+    const previous = capture.current();
+    setBuffers((items) => [...items.map((item) => item ?? previous), null]);
+  }
+  function restoreTab(index: number, discard = false) {
+    const next = buffers[index];
+    if (!next) return;
+    pendingOpen.current++;
+    const previous = snapshot();
+    setBuffers(
+      buffers
+        .map((item, i) => (i === index ? null : (item ?? previous)))
+        .filter((_, i) => !discard || i !== activeIndex),
     );
-  }, [hasUnsavedChanges]);
+    replaceEditorDocument(next.title, next.value, next.tables, next.codeBlocks);
+    editor.history = next.history ?? { undos: [], redos: [] };
+    setViewMode(next.viewMode);
+    setDocumentFormat(next.documentFormat);
+    setCurrentFilePath(next.path);
+    setSelectedTreePath(next.path);
+    setSelectedTreeKind(next.path ? "file" : null);
+    setLastSavedFingerprint(next.lastSavedFingerprint);
+    setLastSavedMarkdown(next.lastSavedMarkdown);
+    clearExternalFileConflict();
+    setFileError(null);
+    requestAnimationFrame(() => window.scrollTo(0, next.scroll));
+  }
+  const remapTabs = useCallback((from: string, to: string | null) => {
+    setBuffers((items) =>
+      items.flatMap((item) => {
+        if (!item?.path || !(item.path === from || item.path.startsWith(from + "/"))) return [item];
+        if (to === null)
+          return item.dirty
+            ? [{ ...item, path: null, lastSavedFingerprint: null, lastSavedMarkdown: null }]
+            : [];
+        return [{ ...item, path: replacePathPrefix(item.path, from, to) }];
+      }),
+    );
+  }, []);
+  const resetTabs = useCallback(() => {
+    documentEpoch.current++;
+    pendingOpen.current++;
+    setBuffers((items) =>
+      items
+        .filter((item) => !item || item.dirty)
+        .map((item) =>
+          item
+            ? { ...item, path: null, lastSavedFingerprint: null, lastSavedMarkdown: null }
+            : null,
+        ),
+    );
+  }, []);
+
+  const detachDeletedFile = useCallback(
+    (filePath: string) => {
+      if (currentFilePathRef.current !== filePath) return;
+      currentFilePathRef.current = null;
+      setCurrentFilePath(null);
+      setLastSavedFingerprint(null);
+      setLastSavedMarkdown(null);
+      setSelectedTreePath(null);
+      setSelectedTreeKind(null);
+      clearExternalFileConflict();
+      setFileError(
+        `${filePath} was deleted on disk. Your draft is still open. Save it as a new file.`,
+      );
+    },
+    [clearExternalFileConflict],
+  );
 
   const writeCurrentFileToPath = useCallback(
     async (
@@ -1651,44 +1832,43 @@ export function EditorPage() {
       const nextTitle = shouldSyncTitle ? titleFromFileName(filePath) : title;
       const savedFingerprint =
         options?.fingerprint ?? buildDocumentFingerprint(nextTitle, currentMarkdown);
+      if (buffers.some((item) => item?.path === filePath)) {
+        setFileError("That file is open in another tab. Switch to it to edit it.");
+        return false;
+      }
+      const saveEpoch = documentEpoch.current;
       const isSavingCurrentFile = currentFilePathRef.current === filePath;
 
-      if (isSavingCurrentFile) {
-        try {
-          const diskMarkdown = await readFile(fileStorageMode, nativeDirectoryHandle, filePath);
-          const diskFingerprint = buildDocumentFingerprint(
-            titleFromFileName(filePath),
-            diskMarkdown,
-          );
-          const knownSavedMarkdown = lastSavedMarkdownRef.current;
-          const diskDiffersFromBaseline =
-            knownSavedMarkdown === null
-              ? diskMarkdown !== currentMarkdownRef.current
-              : diskMarkdown !== knownSavedMarkdown;
-          const overwriteAllowed =
-            externalFileConflictRef.current?.acknowledged === true &&
-            externalFileConflictRef.current.filePath === filePath &&
-            externalFileConflictRef.current.diskFingerprint === diskFingerprint;
-
-          if (diskDiffersFromBaseline && !overwriteAllowed) {
-            markExternalFileConflict(filePath, diskMarkdown);
-            return false;
-          }
-
-          if (!diskDiffersFromBaseline) {
-            clearExternalFileConflict();
-            setLastSavedMarkdown(diskMarkdown);
-          }
-        } catch (error) {
-          if (!isMissingPathError(error)) {
-            setFileError(getErrorMessage(error));
-            return false;
-          }
-        }
-      }
-
+      if (options?.activateSelection === false && !isSavingCurrentFile) return false;
       try {
-        await writeFile(fileStorageMode, nativeDirectoryHandle, filePath, currentMarkdown);
+        if (isSavingCurrentFile) {
+          const baseline = lastSavedMarkdownRef.current ?? currentMarkdownRef.current;
+          const saved = await updateExistingFile(
+            fileStorageMode,
+            nativeDirectoryHandle,
+            filePath,
+            currentMarkdown,
+            (diskMarkdown) => {
+              if (documentEpoch.current !== saveEpoch) return false;
+              if (currentFilePathRef.current !== filePath) return false;
+              if (diskMarkdown === baseline) return true;
+              const conflict = externalFileConflictRef.current;
+              if (
+                conflict?.acknowledged &&
+                conflict.filePath === filePath &&
+                conflict.diskMarkdown === diskMarkdown
+              ) {
+                return true;
+              }
+              markExternalFileConflict(filePath, diskMarkdown);
+              return false;
+            },
+          );
+          if (!saved || currentFilePathRef.current !== filePath) return false;
+        } else {
+          await writeFile(fileStorageMode, nativeDirectoryHandle, filePath, currentMarkdown);
+        }
+        if (documentEpoch.current !== saveEpoch) return false;
         const nextDocumentFormat = getDocumentFormatFromFilePath(filePath);
 
         if (options?.activateSelection !== false) {
@@ -1713,6 +1893,9 @@ export function EditorPage() {
         setLastSavedMarkdown(currentMarkdown);
         clearExternalFileConflict();
         setFileError(null);
+        // Autosave only updates an existing file. Let polling refresh its timestamp
+        // without changing folder expansion or showing foreground loading indicators.
+        if (options?.activateSelection === false) return true;
         await loadDirectoryEntries("");
 
         const segments = filePath.split("/");
@@ -1730,19 +1913,26 @@ export function EditorPage() {
 
         return true;
       } catch (error) {
-        setFileError(getErrorMessage(error));
+        if (documentEpoch.current !== saveEpoch) return false;
+        if (isSavingCurrentFile && isMissingPathError(error)) {
+          detachDeletedFile(filePath);
+        } else {
+          setFileError(getErrorMessage(error));
+        }
         return false;
       }
     },
     [
+      buffers,
       clearExternalFileConflict,
-      currentFingerprint,
       currentMarkdown,
+      detachDeletedFile,
       fileStorageMode,
       loadDirectoryEntries,
       markExternalFileConflict,
       nativeDirectoryHandle,
       shouldSyncTitleWithFilePath,
+      title,
     ],
   );
 
@@ -1800,26 +1990,26 @@ export function EditorPage() {
     writeCurrentFileToPath,
   ]);
 
-  const loadDocumentFromFile = useCallback(
-    async (filePath: string) => {
-      if (filePath === currentFilePath) return;
-      if (!confirmNavigateAwayFromUnsaved()) return;
-
-      try {
-        const markdown = await readFile(fileStorageMode, nativeDirectoryHandle, filePath);
-        loadCurrentFileFromDisk(filePath, markdown);
-      } catch (error) {
-        setFileError(getErrorMessage(error));
-      }
-    },
-    [
-      confirmNavigateAwayFromUnsaved,
-      currentFilePath,
-      fileStorageMode,
-      loadCurrentFileFromDisk,
-      nativeDirectoryHandle,
-    ],
-  );
+  async function loadDocumentFromFile(filePath: string) {
+    const request = ++pendingOpen.current;
+    if (filePath === currentFilePath) return;
+    const index = buffers.findIndex((item) => item?.path === filePath);
+    if (index !== -1) {
+      restoreTab(index);
+      return;
+    }
+    try {
+      const markdown = await readFile(fileStorageMode, nativeDirectoryHandle, filePath);
+      if (request !== pendingOpen.current) return;
+      const previous = capture.current();
+      if (previous.path || previous.dirty) park();
+      if (previous.documentFormat === "plain-text") setViewMode("write");
+      loadCurrentFileFromDisk(filePath, markdown);
+      window.scrollTo(0, 0);
+    } catch (error) {
+      if (request === pendingOpen.current) setFileError(getErrorMessage(error));
+    }
+  }
 
   const refreshExplorerTree = useCallback(
     async (directoryPaths: string[] = expandedDirectories) => {
@@ -1833,8 +2023,9 @@ export function EditorPage() {
     [expandedDirectories, loadDirectoryEntries],
   );
 
-  const createNewFile = useCallback(() => {
-    if (!confirmNavigateAwayFromUnsaved()) return;
+  function createNewFile(discard = false) {
+    pendingOpen.current++;
+    if (!discard) park();
 
     replaceEditorDocument("", blankDocumentValue, [], []);
     setCurrentFilePath(null);
@@ -1846,13 +2037,21 @@ export function EditorPage() {
     setLastSavedMarkdown(null);
     clearExternalFileConflict();
     setFileError(null);
-  }, [
-    blankDocumentValue,
-    blankDocumentFingerprint,
-    clearExternalFileConflict,
-    confirmNavigateAwayFromUnsaved,
-    replaceEditorDocument,
-  ]);
+  }
+  function closeTab(index: number) {
+    const item = buffers[index] ?? snapshot();
+    if (
+      item.dirty &&
+      !window.confirm(`Discard unsaved changes to ${item.path || item.title || "Untitled"}?`)
+    )
+      return;
+    if (index !== activeIndex) {
+      setBuffers((items) => items.filter((_, i) => i !== index));
+      return;
+    }
+    if (buffers.length === 1) createNewFile(true);
+    else restoreTab(index === buffers.length - 1 ? index - 1 : index + 1, true);
+  }
 
   const handleToggleDirectory = useCallback(
     async (directoryPath: string) => {
@@ -1871,177 +2070,74 @@ export function EditorPage() {
     [expandedDirectories, loadDirectoryEntries],
   );
 
-  const createFolderInTree = useCallback(async () => {
-    const basePath =
-      selectedEntry?.kind === "directory"
-        ? selectedTreePath
-        : selectedTreePath?.includes("/")
-          ? selectedTreePath.split("/").slice(0, -1).join("/")
-          : "";
-    const suggestedName = basePath ? `${basePath}/new-folder` : "new-folder";
-    const response = window.prompt("New folder path", suggestedName);
-    if (!response) return;
-
-    const sanitizedFolderPath = sanitizeFolderPath(response);
-    if (!sanitizedFolderPath) return;
-
-    try {
-      await createDirectory(fileStorageMode, nativeDirectoryHandle, sanitizedFolderPath);
-      setExpandedDirectories((previous) => {
-        const ancestorPaths = sanitizedFolderPath
-          .split("/")
-          .slice(0, -1)
-          .map((_, index, segments) => segments.slice(0, index + 1).join("/"));
-
-        return Array.from(new Set([...previous, ...ancestorPaths, sanitizedFolderPath]));
-      });
-      setSelectedTreePath(sanitizedFolderPath);
+  const createFolderInTree = useCallback(
+    async (parent: string, name: string) => {
+      const path = joinPath(parent, name);
+      const siblings = await listDirectory(fileStorageMode, nativeDirectoryHandle, parent);
+      if (siblings.some((entry) => entry.name === name)) {
+        throw new Error(`A file or folder named “${name}” already exists.`);
+      }
+      await createDirectory(fileStorageMode, nativeDirectoryHandle, path);
+      setExpandedDirectories((previous) => Array.from(new Set([...previous, path])));
+      setSelectedTreePath(path);
       setSelectedTreeKind("directory");
-      await loadDirectoryEntries("");
+      await loadDirectoryEntries(parent);
+    },
+    [fileStorageMode, loadDirectoryEntries, nativeDirectoryHandle],
+  );
 
-      const ancestorPaths = sanitizedFolderPath
-        .split("/")
-        .map((_, index, segments) => segments.slice(0, index + 1).join("/"));
+  const deleteTreeEntry = useCallback(
+    async (entry: BrowserTreeEntry) => {
+      const affectsCurrentFile =
+        currentFilePath === entry.path ||
+        (!!currentFilePath && currentFilePath.startsWith(`${entry.path}/`));
+      const confirmed = window.confirm(
+        entry.kind === "directory"
+          ? `Delete folder "${entry.name}" and all of its contents?`
+          : `Delete file "${entry.name}"?`,
+      );
+      if (!confirmed) return;
 
-      for (const directoryPath of ancestorPaths.slice(0, -1)) {
-        await loadDirectoryEntries(directoryPath);
+      try {
+        await deletePath(fileStorageMode, nativeDirectoryHandle, entry.path);
+        remapTabs(entry.path, null);
+
+        if (affectsCurrentFile) {
+          setCurrentFilePath(null);
+          setLastSavedFingerprint(null);
+          setLastSavedMarkdown(null);
+          clearExternalFileConflict();
+        }
+
+        setSelectedTreePath(null);
+        setSelectedTreeKind(null);
+        setExpandedDirectories((previous) =>
+          previous.filter((path) => path !== entry.path && !path.startsWith(`${entry.path}/`)),
+        );
+        setFileError(null);
+
+        await refreshExplorerTree(
+          expandedDirectories.filter(
+            (path) => path !== entry.path && !path.startsWith(`${entry.path}/`),
+          ),
+        );
+      } catch (error) {
+        setFileError(getErrorMessage(error));
       }
-    } catch (error) {
-      setFileError(getErrorMessage(error));
-    }
-  }, [
-    fileStorageMode,
-    loadDirectoryEntries,
-    nativeDirectoryHandle,
-    selectedEntry,
-    selectedTreePath,
-  ]);
-
-  const renameSelectedPath = useCallback(async () => {
-    if (!selectedTreePath || !selectedEntry) return;
-
-    const parentDirectoryPath = dirname(selectedTreePath);
-    const defaultTargetPath = joinPath(parentDirectoryPath, selectedEntry.name);
-    const response = window.prompt(
-      `Rename ${selectedEntry.kind === "directory" ? "folder" : "file"}`,
-      defaultTargetPath,
-    );
-    if (!response) return;
-
-    const sanitizedDestinationPath =
-      selectedEntry.kind === "directory"
-        ? sanitizeFolderPath(response)
-        : sanitizeFilePath(response);
-    if (!sanitizedDestinationPath || sanitizedDestinationPath === selectedTreePath) return;
-
-    try {
-      await movePath(
-        fileStorageMode,
-        nativeDirectoryHandle,
-        selectedTreePath,
-        sanitizedDestinationPath,
-      );
-
-      const remappedCurrentFilePath = replacePathPrefix(
-        currentFilePath,
-        selectedTreePath,
-        sanitizedDestinationPath,
-      );
-      const remappedSelectedPath = replacePathPrefix(
-        selectedTreePath,
-        selectedTreePath,
-        sanitizedDestinationPath,
-      );
-      const remappedExpandedDirectories = expandedDirectories.map((path) =>
-        replacePathPrefix(path, selectedTreePath, sanitizedDestinationPath),
-      );
-
-      setCurrentFilePath(remappedCurrentFilePath);
-      setSelectedTreePath(remappedSelectedPath);
-      setSelectedTreeKind(selectedEntry.kind);
-      setExpandedDirectories(
-        Array.from(new Set(remappedExpandedDirectories.filter(Boolean) as string[])),
-      );
-      clearExternalFileConflict();
-      setFileError(null);
-
-      const refreshPaths = Array.from(
-        new Set([
-          dirname(selectedTreePath),
-          dirname(sanitizedDestinationPath),
-          ...remappedExpandedDirectories,
-        ]),
-      ).filter((path): path is string => Boolean(path));
-
-      await refreshExplorerTree(refreshPaths);
-    } catch (error) {
-      setFileError(getErrorMessage(error));
-    }
-  }, [
-    currentFilePath,
-    clearExternalFileConflict,
-    expandedDirectories,
-    fileStorageMode,
-    nativeDirectoryHandle,
-    refreshExplorerTree,
-    selectedEntry,
-    selectedTreePath,
-  ]);
-
-  const deleteSelectedPath = useCallback(async () => {
-    if (!selectedTreePath || !selectedEntry) return;
-
-    const affectsCurrentFile =
-      currentFilePath === selectedTreePath ||
-      (!!currentFilePath && currentFilePath.startsWith(`${selectedTreePath}/`));
-    const confirmed = window.confirm(
-      selectedEntry.kind === "directory"
-        ? `Delete folder "${selectedEntry.name}" and all of its contents?`
-        : `Delete file "${selectedEntry.name}"?`,
-    );
-    if (!confirmed) return;
-
-    try {
-      await deletePath(fileStorageMode, nativeDirectoryHandle, selectedTreePath);
-
-      if (affectsCurrentFile) {
-        setCurrentFilePath(null);
-        setLastSavedFingerprint(null);
-        setLastSavedMarkdown(null);
-        clearExternalFileConflict();
-      }
-
-      setSelectedTreePath(null);
-      setSelectedTreeKind(null);
-      setExpandedDirectories((previous) =>
-        previous.filter(
-          (path) => path !== selectedTreePath && !path.startsWith(`${selectedTreePath}/`),
-        ),
-      );
-      setFileError(null);
-
-      await refreshExplorerTree(
-        expandedDirectories.filter(
-          (path) => path !== selectedTreePath && !path.startsWith(`${selectedTreePath}/`),
-        ),
-      );
-    } catch (error) {
-      setFileError(getErrorMessage(error));
-    }
-  }, [
-    currentFilePath,
-    clearExternalFileConflict,
-    expandedDirectories,
-    fileStorageMode,
-    nativeDirectoryHandle,
-    refreshExplorerTree,
-    selectedEntry,
-    selectedTreePath,
-  ]);
+    },
+    [
+      currentFilePath,
+      clearExternalFileConflict,
+      expandedDirectories,
+      fileStorageMode,
+      nativeDirectoryHandle,
+      refreshExplorerTree,
+    ],
+  );
 
   const moveTreePath = useCallback(
-    async (sourcePath: string, destinationDirectoryPath: string) => {
-      const sourceName = sourcePath.split("/").filter(Boolean).at(-1);
+    async (sourcePath: string, destinationDirectoryPath: string, newName?: string) => {
+      const sourceName = newName ?? sourcePath.split("/").filter(Boolean).at(-1);
       if (!sourceName) return;
 
       const destinationPath = joinPath(destinationDirectoryPath, sourceName);
@@ -2051,6 +2147,7 @@ export function EditorPage() {
 
       try {
         await movePath(fileStorageMode, nativeDirectoryHandle, sourcePath, destinationPath);
+        remapTabs(sourcePath, destinationPath);
 
         const remappedCurrentFilePath = replacePathPrefix(
           currentFilePath,
@@ -2072,7 +2169,7 @@ export function EditorPage() {
         setExpandedDirectories(
           Array.from(new Set(remappedExpandedDirectories.filter(Boolean) as string[])),
         );
-        clearExternalFileConflict();
+        if (currentFilePath !== remappedCurrentFilePath) clearExternalFileConflict();
         setFileError(null);
 
         const refreshPaths = Array.from(
@@ -2081,6 +2178,7 @@ export function EditorPage() {
 
         await refreshExplorerTree(refreshPaths);
       } catch (error) {
+        if (newName) throw error;
         setFileError(getErrorMessage(error));
       }
     },
@@ -2099,6 +2197,7 @@ export function EditorPage() {
     try {
       const directoryHandle = await pickNativeDirectory();
       await saveNativeDirectoryHandle(directoryHandle);
+      resetTabs();
       setNativeDirectoryHandle(directoryHandle);
       setCurrentFilePath(null);
       setLastSavedFingerprint(null);
@@ -2157,6 +2256,8 @@ export function EditorPage() {
 
   const handleStorageModeChange = useCallback(
     async (mode: FileStorageMode) => {
+      setWebEnabled(false);
+      resetTabs();
       setFileStorageMode(mode);
       setCurrentFilePath(null);
       setLastSavedFingerprint(null);
@@ -2228,7 +2329,10 @@ export function EditorPage() {
         );
       }
 
+      if (buffers.some((item) => item?.path === filePath && item.dirty))
+        throw new Error("File has unsaved changes in another tab.");
       const markdown = await readFile(fileStorageMode, nativeDirectoryHandle, filePath);
+      setBuffers((items) => items.filter((item) => item?.path !== filePath));
       loadCurrentFileFromDisk(filePath, markdown);
       const nextTitle = titleFromFileName(filePath);
 
@@ -2241,6 +2345,7 @@ export function EditorPage() {
       };
     },
     [
+      buffers,
       createBridgeDocumentSnapshot,
       currentFilePath,
       currentMarkdown,
@@ -2264,6 +2369,8 @@ export function EditorPage() {
         );
       }
 
+      if (buffers.some((item) => item?.path === sanitizedPath))
+        throw new Error("File is open in another tab.");
       await writeFile(fileStorageMode, nativeDirectoryHandle, sanitizedPath, content);
       await expandWorkspacePath(sanitizedPath);
       setSelectedTreePath(sanitizedPath);
@@ -2286,6 +2393,7 @@ export function EditorPage() {
       };
     },
     [
+      buffers,
       currentFilePath,
       expandWorkspacePath,
       fileStorageMode,
@@ -2339,6 +2447,7 @@ export function EditorPage() {
       }
 
       await movePath(fileStorageMode, nativeDirectoryHandle, sourcePath, normalizedDestinationPath);
+      remapTabs(sourcePath, normalizedDestinationPath);
 
       const remappedCurrentFilePath = replacePathPrefix(
         currentFilePath,
@@ -2401,6 +2510,7 @@ export function EditorPage() {
       }
 
       await deletePath(fileStorageMode, nativeDirectoryHandle, path);
+      remapTabs(path, null);
 
       if (affectsCurrentFile) {
         setCurrentFilePath(null);
@@ -2491,20 +2601,22 @@ export function EditorPage() {
       return;
     }
 
-    let cancelled = false;
+    let latestRead = 0;
 
     const syncCurrentFileWithDisk = async () => {
+      const read = ++latestRead;
+      const knownSavedMarkdown = lastSavedMarkdownRef.current;
+      const isCurrent = () =>
+        read === latestRead &&
+        currentFilePathRef.current === currentFilePath &&
+        lastSavedMarkdownRef.current === knownSavedMarkdown;
       try {
         const diskMarkdown = await readFile(
           fileStorageMode,
           nativeDirectoryHandle,
           currentFilePath,
         );
-        if (cancelled || currentFilePathRef.current !== currentFilePath) {
-          return;
-        }
-
-        const knownSavedMarkdown = lastSavedMarkdownRef.current;
+        if (!isCurrent()) return;
 
         if (knownSavedMarkdown === null) {
           if (diskMarkdown === currentMarkdownRef.current) {
@@ -2534,24 +2646,28 @@ export function EditorPage() {
 
         markExternalFileConflict(currentFilePath, diskMarkdown);
       } catch (error) {
-        if (!cancelled && !isMissingPathError(error)) {
+        if (!isCurrent()) return;
+        if (isMissingPathError(error)) {
+          detachDeletedFile(currentFilePath);
+        } else {
           setFileError(getErrorMessage(error));
         }
       }
     };
 
-    void syncCurrentFileWithDisk();
-    const intervalId = window.setInterval(() => {
-      void syncCurrentFileWithDisk();
-    }, 3000);
-
+    const refresh = () => void syncCurrentFileWithDisk();
+    refresh();
+    const intervalId = window.setInterval(refresh, 3000);
+    window.addEventListener("focus", refresh);
     return () => {
-      cancelled = true;
+      latestRead++;
+      window.removeEventListener("focus", refresh);
       window.clearInterval(intervalId);
     };
   }, [
     clearExternalFileConflict,
     currentFilePath,
+    detachDeletedFile,
     fileStorageMode,
     loadCurrentFileFromDisk,
     markExternalFileConflict,
@@ -2705,6 +2821,16 @@ export function EditorPage() {
     ],
   );
 
+  const webMCP = useWebMCP(webEnabled && fileStorageMode === "origin-private", {
+    blocked: (path) =>
+      buffers.some((b) => b?.path === path && b.dirty) ||
+      (currentFilePath === path && (hasUnsavedChanges || !!externalFileConflict)),
+    changed: async (path, content) => {
+      if (currentFilePath === path && !hasUnsavedChanges && !externalFileConflict)
+        loadCurrentFileFromDisk(path, content);
+      await expandWorkspacePath(path);
+    },
+  });
   const { panel: bridgePanel } = useUnderwrittenBridge({
     applyAction: handleBridgeAction,
     enabled: bridgeEnabled,
@@ -3984,12 +4110,18 @@ export function EditorPage() {
             nativeFolderSupported={nativeFolderSupported}
             onChangeFolder={chooseNativeFolder}
             onCollapsedChange={setSidebarCollapsed}
-            onCreateFolder={() => {
-              void createFolderInTree();
+            onRefresh={() => void refreshExplorerTree()}
+            onSelectEntry={(entry) => {
+              setSelectedTreePath(entry?.path ?? null);
+              setSelectedTreeKind(entry?.kind ?? null);
             }}
-            onDeleteSelected={() => {
-              void deleteSelectedPath();
+            onCollapseAll={() => {
+              setExpandedDirectories([]);
+              setSelectedTreePath(null);
+              setSelectedTreeKind(null);
             }}
+            onCreateFolder={createFolderInTree}
+            onDeleteEntry={(entry) => void deleteTreeEntry(entry)}
             onExportCurrentFile={exportCurrentFileToDisk}
             onExportWorkspace={() => {
               void exportWorkspaceToDisk();
@@ -3997,12 +4129,13 @@ export function EditorPage() {
             onMovePath={(sourcePath, destinationDirectoryPath) => {
               void moveTreePath(sourcePath, destinationDirectoryPath);
             }}
-            onNewFile={createNewFile}
+            onNewFile={() => createNewFile()}
             onOpenFile={(filePath) => {
               void loadDocumentFromFile(filePath);
             }}
-            onRenameSelected={() => {
-              void renameSelectedPath();
+            onRenameEntry={(entry, name) => {
+              const target = entry.kind === "file" ? sanitizeFilePath(name) : name;
+              return moveTreePath(entry.path, dirname(entry.path), target ?? name);
             }}
             onSave={() => {
               void persistCurrentFile();
@@ -4019,7 +4152,23 @@ export function EditorPage() {
             storageMode={fileStorageMode}
           />
 
-          <div className="min-w-0 flex-1 px-6 pt-8 pb-28 lg:px-8 lg:pt-8 lg:pb-8">
+          <DocumentTabs
+            tabs={buffers.map(
+              (item) => item ?? { path: currentFilePath, title, dirty: hasUnsavedChanges },
+            )}
+            active={activeIndex}
+            select={restoreTab}
+            close={closeTab}
+            create={() => createNewFile()}
+            move={(from, to) =>
+              setBuffers((items) => {
+                const copy = items.slice();
+                copy.splice(to, 0, ...copy.splice(from, 1));
+                return copy;
+              })
+            }
+          />
+          <div className="min-w-0 flex-1 px-6 pt-4 pb-28 lg:px-8 lg:pb-8">
             <div className={getPageWidthClass(pageWidthMode)} data-testid="page-width-container">
               <div className="mb-4 flex items-center justify-between gap-4">
                 <BrandNavigation />
@@ -4413,6 +4562,7 @@ export function EditorPage() {
 
         <SettingsDialog
           autosaveEnabled={autosaveEnabled}
+          webMCP={{ ...webMCP, enabled: webEnabled, toggle: setWebEnabled }}
           bridgePanel={bridgePanel}
           fontPresets={fontPresets}
           hasSavedFile={currentFilePath !== null}

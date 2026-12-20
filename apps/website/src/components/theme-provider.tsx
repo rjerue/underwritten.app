@@ -1,7 +1,19 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-type Theme = "light" | "dark" | "system";
-type ResolvedTheme = Exclude<Theme, "system">;
+const palettes = {
+  light: "light",
+  paper: "light",
+  sage: "light",
+  dark: "dark",
+  midnight: "dark",
+  nord: "dark",
+  plum: "dark",
+  dracula: "dark",
+} as const;
+
+type Palette = keyof typeof palettes;
+type Theme = Palette | "system";
+type ResolvedTheme = (typeof palettes)[Palette];
 
 type ThemeProviderProps = {
   attribute?: string;
@@ -21,7 +33,7 @@ type ThemeContextValue = {
 
 const themeStorageKey = "underwritten.theme";
 const themeQuery = "(prefers-color-scheme: dark)";
-const themeNames = new Set<Theme>(["light", "dark", "system"]);
+export const themeNames = [...(Object.keys(palettes) as Palette[]), "system"] as const;
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function getSystemTheme(): ResolvedTheme {
@@ -31,14 +43,14 @@ function getSystemTheme(): ResolvedTheme {
 function readStoredTheme(storageKey: string): Theme | null {
   try {
     const storedTheme = window.localStorage.getItem(storageKey);
-    return storedTheme && themeNames.has(storedTheme as Theme) ? (storedTheme as Theme) : null;
+    return storedTheme && themeNames.includes(storedTheme as Theme) ? (storedTheme as Theme) : null;
   } catch {
     return null;
   }
 }
 
 function normalizeTheme(theme: Theme | undefined, enableSystem: boolean): Theme {
-  if (theme === "light" || theme === "dark") {
+  if (theme && theme !== "system") {
     return theme;
   }
 
@@ -60,11 +72,8 @@ function disableTransitions() {
   };
 }
 
-function applyTheme(
-  attribute: string,
-  resolvedTheme: ResolvedTheme,
-  disableTransitionOnChange: boolean,
-) {
+function applyTheme(attribute: string, palette: Palette, disableTransitionOnChange: boolean) {
+  const resolvedTheme = palettes[palette];
   const root = document.documentElement;
   const restoreTransitions = disableTransitionOnChange ? disableTransitions() : null;
 
@@ -75,6 +84,7 @@ function applyTheme(
     root.setAttribute(attribute, resolvedTheme);
   }
 
+  root.dataset.palette = palette;
   root.style.colorScheme = resolvedTheme;
   restoreTransitions?.();
 }
@@ -92,7 +102,7 @@ export function ThemeProvider({
       return normalizeTheme(defaultTheme, enableSystem);
     }
 
-    return readStoredTheme(storageKey) ?? normalizeTheme(defaultTheme, enableSystem);
+    return normalizeTheme(readStoredTheme(storageKey) ?? defaultTheme, enableSystem);
   });
   const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => {
     if (typeof window === "undefined") {
@@ -135,7 +145,7 @@ export function ThemeProvider({
   return (
     <ThemeContext.Provider
       value={{
-        resolvedTheme: theme === "system" ? systemTheme : theme,
+        resolvedTheme: theme === "system" ? systemTheme : palettes[theme],
         setTheme: (nextTheme) => {
           setThemeState(normalizeTheme(nextTheme, enableSystem));
         },

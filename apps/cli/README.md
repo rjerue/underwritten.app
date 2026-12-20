@@ -2,6 +2,8 @@
 
 `underwritten` is the command-line interface for [Underwritten](https://underwritten.app). It allows coding agents (like Codex, OpenCode, Claude Code, or Kiro) and terminal users to interact with a live Underwritten editor session through a local bridge.
 
+If your agent harness can open a local folder, choose **Settings → File Storage → Native Folder** in Underwritten and open the same folder in the harness. It can edit saved Markdown files directly without the CLI. Use the CLI when you need the live session, including unsaved edits and browser-only drafts.
+
 ## Installation
 
 ```bash
@@ -14,7 +16,7 @@ Underwritten is a browser-first markdown editor. The CLI acts as a bridge:
 
 1. When you run an `underwritten` command, it checks for a local bridge process.
 2. If none exists, it auto-starts a hidden background bridge.
-3. Underwritten (with "Agent Integration" enabled in Settings) discovers and pairs with this bridge.
+3. Underwritten (with "Enable CLI bridge" enabled in Settings) discovers and pairs with this bridge.
 4. Commands are queued and executed by the active Underwritten session.
 5. The CLI prints the result (JSON by default) and exits.
 
@@ -76,7 +78,7 @@ The CLI exits with `0` on success and non-zero on failure. Errors are printed to
 ## Requirements
 
 - Underwritten web app must be open in a browser.
-- "Agent Integration" must be enabled in **Settings → Agent Bridge**.
+- "Enable CLI bridge" must be enabled in **Settings → Agent Bridge**.
 
 ## License
 
