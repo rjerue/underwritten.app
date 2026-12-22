@@ -21,8 +21,30 @@ type Props = {
 };
 
 export function Cowrite(props: Props) {
-  const [open, setOpen] = useState(false);
-  if (open) return <Session {...props} close={() => setOpen(false)} />;
+  const [room, setRoom] = useState<string | null>(() => invitation());
+  const [automatic, setAutomatic] = useState(false);
+  useLayoutEffect(() => {
+    // Only idle guests follow the fragment; never interrupt a host or a joined writer.
+    if (room === "" || automatic) return;
+    const visit = () => setRoom(invitation());
+    visit();
+    window.addEventListener("hashchange", visit);
+    return () => window.removeEventListener("hashchange", visit);
+  }, [room, automatic]);
+  if (room !== null)
+    return (
+      <Session
+        {...props}
+        room={room}
+        automatic={automatic}
+        setAutomatic={setAutomatic}
+        close={() => {
+          if (room && room === invitation())
+            history.replaceState(history.state, "", location.pathname + location.search);
+          setRoom(null);
+        }}
+      />
+    );
   return (
     <Button
       type="button"
@@ -31,11 +53,17 @@ export function Cowrite(props: Props) {
       data-testid="workspace-collaborate"
       title="Co-write"
       aria-label="Co-write"
-      onClick={() => setOpen(true)}
+      onClick={() => setRoom("")}
     >
       <Users className="size-4" />
     </Button>
   );
+}
+
+const cloudflare = "stun:stun.cloudflare.com:3478";
+const validRoom = /^[a-f0-9]{32}$/;
+function invitation() {
+  return location.hash.startsWith("#join=") ? location.hash.slice(6) || "invalid" : null;
 }
 
 function validStun(url: string) {
@@ -51,13 +79,14 @@ function validStun(url: string) {
 
 class RelayError extends Error {}
 
-function signal(code: string, type: "offer" | "answer") {
-  if (code.length > 16384) throw Error();
-  const data = JSON.parse(code);
+function signal(code: string | { type: string; sdp?: string }, type: "offer" | "answer") {
+  if (typeof code === "string" && code.length > 16384) throw Error();
+  const data = typeof code === "string" ? JSON.parse(code) : code;
   if (
     data.type !== type ||
     (data.live !== undefined && typeof data.live !== "boolean") ||
     typeof data.sdp !== "string" ||
+    new TextEncoder().encode(data.sdp).length > 64 * 1024 ||
     !/^m=application /m.test(data.sdp) ||
     /^m=(?!application )/m.test(data.sdp)
   )
@@ -107,9 +136,25 @@ type Link = {
   stream?: DraftStream;
   text?: SharedText;
   ready: boolean;
+  signalId?: string;
+  timer?: number;
+  gathering?: number;
+  answered?: boolean;
 };
-function Session(props: Props & { close: () => void }) {
+function Session(
+  props: Props & {
+    room: string;
+    automatic: boolean;
+    setAutomatic: (value: boolean) => void;
+    close: () => void;
+  },
+) {
   const { markdown, identity, folder, epoch, onApply, close } = props;
+  const { room } = props;
+  const socket = useRef<WebSocket | null>(null);
+  const waiting = useRef<number | undefined>(undefined);
+  const [url, setUrl] = useState("");
+  const { automatic, setAutomatic } = props;
   const latest = useRef(props);
   const target = useRef<Target | null>(null);
   const applying = useRef(false);
@@ -133,9 +178,10 @@ function Session(props: Props & { close: () => void }) {
   const [original] = useState(() => ({ markdown, identity, folder, epoch: epoch.current }));
   const [draft, setDraft] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [manual, setManual] = useState(false);
   const [visual, setVisual] = useState(false);
   const [useStun, setUseStun] = useState(false);
-  const [server, setServer] = useState("stun:stun.cloudflare.com:3478");
+  const [server, setServer] = useState(cloudflare);
   const invalidServer = useStun && !validStun(server.trim());
   const [incoming, setIncoming] = useState("");
   const [outgoing, setOutgoing] = useState("");
@@ -172,6 +218,8 @@ function Session(props: Props & { close: () => void }) {
   }
 
   function release(link: Link) {
+    clearTimeout(link.gathering);
+    clearTimeout(link.timer);
     links.current.delete(link.id);
     if (pending.current === link) {
       pending.current = null;
@@ -183,7 +231,16 @@ function Session(props: Props & { close: () => void }) {
     link.dc?.close();
     link.pc.close();
   }
+  function closeSocket() {
+    clearTimeout(waiting.current);
+    const ws = socket.current;
+    socket.current = null;
+    ws?.close();
+    setUrl("");
+  }
   function stop(reason = "Disconnected") {
+    closeSocket();
+    setAutomatic(false);
     for (const link of links.current.values()) release(link);
     shared.current = null;
     setMembers([]);
@@ -221,10 +278,13 @@ function Session(props: Props & { close: () => void }) {
   }
   function drop(link: Link, reason = "Disconnected") {
     if (links.current.get(link.id) !== link) return;
-    if (links.current.size === 1) return stop(reason);
+    const hosting = link.signalId !== undefined && socket.current;
+    if (hosting && !link.ready && !link.answered && hosting.readyState === WebSocket.OPEN)
+      hosting.send(JSON.stringify({ type: "reject", id: link.signalId }));
+    if (!hosting && links.current.size === 1) return stop(reason);
     release(link);
     setCursors((old) => ({ ...old, [link.id]: null }));
-    roster();
+    if (target.current || link.signalId === undefined) roster();
     if (reason !== "Disconnected") setNotice(reason);
   }
   function publish(next: string, except?: Link) {
@@ -259,7 +319,10 @@ function Session(props: Props & { close: () => void }) {
   useLayoutEffect(() => {
     latest.current = props;
     const doc = target.current;
-    if (!doc) return;
+    if (!doc) {
+      if (socket.current && !room && changed) stop("Share link revoked.");
+      return;
+    }
     if (!matches(doc, props)) return stop();
     if (markdown === doc.markdown) return;
     doc.markdown = markdown;
@@ -286,7 +349,9 @@ function Session(props: Props & { close: () => void }) {
 
   useLayoutEffect(() => {
     dialog.current?.showModal();
-    const leave = () => stop();
+    const leave = () => {
+      if (socket.current || links.current.size || target.current) stop();
+    };
     window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
@@ -294,8 +359,85 @@ function Session(props: Props & { close: () => void }) {
     };
   }, []);
 
-  async function negotiate(action: "host" | "guest" | "finish") {
-    let link = pending.current;
+  function connectLink() {
+    if (socket.current || originalChanged(latest.current)) return;
+    if (room && !validRoom.test(room)) return setStatus("Invalid or expired share link.");
+    const path = new URL(`/api/cowrite/${room || "new"}`, location.origin);
+    path.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(path);
+    } catch {
+      return stop("Could not connect to the share service.");
+    }
+    socket.current = ws;
+    setAutomatic(true);
+    setRole(room ? "guest" : "host");
+    setNotice("");
+    setStatus(room ? "Connecting…" : "Creating link…");
+    function unavailable() {
+      if (socket.current !== ws) return;
+      if (!target.current)
+        return stop(
+          room
+            ? "Share link expired or unavailable. Ask the host for a new link."
+            : "Could not keep the share link open. Try again.",
+        );
+      closeSocket();
+      for (const peer of links.current.values()) if (!peer.ready && !peer.answered) release(peer);
+      setNotice("Share link expired. Existing writers can keep editing.");
+    }
+    waiting.current = window.setTimeout(unavailable, 30000);
+    ws.onclose = ws.onerror = unavailable;
+    ws.onmessage = async ({ data }) => {
+      if (socket.current !== ws) return;
+      try {
+        const message = JSON.parse(data);
+        const { type, id, sdp } = message;
+        if (room) {
+          if (type !== "offer" || links.current.size) return unavailable();
+          clearTimeout(waiting.current);
+          await negotiate("guest", { ws, sdp });
+          return;
+        }
+        if (
+          type === "created" &&
+          typeof message.room === "string" &&
+          validRoom.test(message.room)
+        ) {
+          clearTimeout(waiting.current);
+          setUrl(`${location.origin}/#join=${message.room}`);
+          setStatus("Waiting for writers… Keep this tab open.");
+          return;
+        }
+        if (typeof id !== "string") return unavailable();
+        const peer = Array.from(links.current.values()).find((link) => link.signalId === id);
+        if (type === "join" && !peer) {
+          // Each request has its own ICE gathering and answer lifecycle, independent of manual invites.
+          await negotiate("host", { ws, id });
+        } else if (peer && !peer.ready && !peer.answered) {
+          if (type === "leave") release(peer);
+          if (type === "answer") {
+            try {
+              const answer = signal({ type, sdp }, "answer");
+              peer.answered = true;
+              await peer.pc.setRemoteDescription(answer);
+            } catch {
+              drop(peer, "Could not connect a writer.");
+            }
+          }
+        }
+      } catch {
+        unavailable();
+      }
+    };
+  }
+
+  async function negotiate(
+    action: "host" | "guest" | "finish",
+    auto?: { ws: WebSocket; id?: string; sdp?: string },
+  ) {
+    let link = auto ? null : pending.current;
     try {
       if (action === "finish" && link) {
         const answer = signal(incoming, "answer");
@@ -305,40 +447,65 @@ function Session(props: Props & { close: () => void }) {
         await link.pc.setRemoteDescription(answer);
         return;
       }
-      if (action === "finish" || link || invalidServer) return;
-      const offer = action === "guest" ? signal(incoming, "offer") : null;
-      const isLive = offer?.live ?? visual;
+      if (action === "finish" || link || (!auto && invalidServer)) return;
+      const offer =
+        action === "guest"
+          ? signal(auto ? { type: "offer", sdp: auto.sdp } : incoming, "offer")
+          : null;
+      const isLive = !!auto || (offer?.live ?? visual);
       const extra = links.current.size > 0;
-      if (extra && (action !== "host" || role !== "host")) return;
+      if (!auto && extra && (action !== "host" || role !== "host")) return;
       if (isLive && !extra && changed) throw Error();
       const label = isLive ? "markdown-live-group-v1" : "markdown-group-v1";
       const connection = new RTCPeerConnection({
-        iceServers: useStun ? [{ urls: server.trim() }] : [],
+        iceServers: auto ? [{ urls: cloudflare }] : useStun ? [{ urls: server.trim() }] : [],
       });
       let id = offer ? 0 : 1;
       while (links.current.has(id)) id++;
       const endpoint: Link = { id, pc: connection, ready: false };
-      link = pending.current = endpoint;
+      link = endpoint;
+      if (auto) {
+        endpoint.signalId = auto.id;
+        endpoint.timer = window.setTimeout(
+          () => drop(endpoint, "Direct connection timed out. Try another network."),
+          45000,
+        );
+      } else pending.current = endpoint;
       links.current.set(id, endpoint);
-      setRole(action);
-      setStatus("Preparing connection…");
-      setIncoming("");
-      setNotice("");
-      if (extra) {
-        setAdding(true);
-        inviteDialog.current?.showModal();
+      if (!auto) {
+        setRole(action);
+        setStatus("Preparing connection…");
+        setIncoming("");
+        setNotice("");
+        if (extra) {
+          setAdding(true);
+          inviteDialog.current?.showModal();
+        }
       }
       const active = () => links.current.get(id) === endpoint;
-      const end = () => drop(endpoint);
+      const end = () =>
+        drop(
+          endpoint,
+          auto && !endpoint.ready
+            ? "Direct connection failed. Try another network."
+            : "Disconnected",
+        );
       connection.onconnectionstatechange = () => {
         if (["failed", "disconnected", "closed"].includes(connection.connectionState)) end();
       };
-      connection.onicegatheringstatechange = () => {
-        if (
-          active() &&
-          connection.iceGatheringState === "complete" &&
-          connection.localDescription
-        ) {
+      function sendDescription() {
+        if (active() && connection.localDescription) {
+          clearTimeout(endpoint.gathering);
+          connection.onicegatheringstatechange = null;
+          if (auto) {
+            const { ws, id } = auto;
+            if (socket.current !== ws || ws.readyState !== WebSocket.OPEN) return end();
+            const { type, sdp } = connection.localDescription;
+            ws.send(JSON.stringify({ type, id, sdp }));
+            // After the answer, only WebRTC determines whether the connection succeeds.
+            if (action === "guest") closeSocket();
+            return;
+          }
           setOutgoing(
             JSON.stringify({
               ...connection.localDescription.toJSON(),
@@ -350,6 +517,16 @@ function Session(props: Props & { close: () => void }) {
               ? "Send your invite, then paste their answer."
               : "Send your answer back to the host.",
           );
+        }
+      }
+      connection.onicegatheringstatechange = () => {
+        if (connection.iceGatheringState === "complete") sendDescription();
+        else if (auto && connection.iceGatheringState === "gathering") {
+          // Blocked STUN can stall gathering on a LAN. Use the direct candidates
+          // already collected rather than waiting for every STUN retry.
+          endpoint.gathering = window.setTimeout(() => {
+            if (/^a=candidate:/m.test(connection.localDescription?.sdp ?? "")) sendDescription();
+          }, 4000);
         }
       };
       function attach(dc: RTCDataChannel) {
@@ -395,6 +572,7 @@ function Session(props: Props & { close: () => void }) {
         };
         function ready() {
           endpoint.ready = true;
+          clearTimeout(endpoint.timer);
           pending.current = null;
           setAdding(false);
           inviteDialog.current?.close();
@@ -505,9 +683,15 @@ function Session(props: Props & { close: () => void }) {
       const reason =
         error instanceof RelayError
           ? "This code uses a relay. Ask for a direct WebRTC connection."
-          : "Could not connect. Check the code and try a new invite.";
+          : auto
+            ? "Direct connection failed. Try another network."
+            : "Could not connect. Check the code and try a new invite.";
       if (link) drop(link, reason);
-      else if (!links.current.size) stop(reason);
+      else if (auto?.id !== undefined) {
+        if (auto.ws.readyState === WebSocket.OPEN)
+          auto.ws.send(JSON.stringify({ type: "reject", id: auto.id }));
+        setNotice(reason);
+      } else if (!links.current.size) stop(reason);
       else setNotice(reason);
     }
   }
@@ -547,6 +731,20 @@ function Session(props: Props & { close: () => void }) {
         </>
       )}
     </>
+  );
+  const shareLink = url && (
+    <div className="flex items-center gap-2">
+      <input
+        aria-label="Share link"
+        className={`${field} min-w-0 ${connected ? "max-w-32" : ""}`}
+        readOnly
+        value={url}
+        onFocus={(event) => event.target.select()}
+      />
+      <Button size="sm" variant="outline" onClick={() => void copy(url)}>
+        Copy link
+      </Button>
+    </div>
   );
   const controls = members.length > 0 && (
     <div className="inline-flex flex-wrap items-center gap-1 text-xs">
@@ -590,7 +788,13 @@ function Session(props: Props & { close: () => void }) {
           ))}
         </ul>
       </dialog>
-      {role === "host" && (
+      {automatic && role === "host" && (
+        <>
+          {shareLink}
+          {notice && <span role="status">{notice}</span>}
+        </>
+      )}
+      {!automatic && role === "host" && (
         <>
           <Button
             size="sm"
@@ -676,11 +880,7 @@ function Session(props: Props & { close: () => void }) {
           Close
         </Button>
       </div>
-      <p className="text-muted-foreground">
-        Direct WebRTC only. The host distributes edits to the group and must stay connected.
-        Exchange codes privately with someone you trust. They can reveal IP addresses. Firewalls may
-        block a direct connection.
-      </p>
+      {shareLink}
       {status && <p role="status">{status}</p>}
       {!role && draft === null && (
         <>
@@ -695,88 +895,115 @@ function Session(props: Props & { close: () => void }) {
               autoComplete="off"
             />
           </label>
-          <p>
-            Hosting shares the current document’s text when connected. By default, edits stay in a
-            shared scratchpad until you apply them. No other files are shared.
-          </p>
-          <div className="space-y-2 rounded-md border p-3">
-            <label className="flex items-center gap-2 font-medium">
-              <input
-                type="checkbox"
-                checked={useStun}
-                onChange={(event) => setUseStun(event.target.checked)}
-              />
-              Use STUN for different networks
-            </label>
-            {useStun ? (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  When you create a code, this server sees your IP address and port, not your
-                  writing. Each person opts in separately.
-                </p>
-                <label className="block">
-                  STUN server
+          {!manual && (
+            <div className="space-y-3">
+              <p className="text-muted-foreground">
+                {room
+                  ? "The host’s document opens in a new tab. Your edits and cursor are shared live. The host’s autosave rules apply."
+                  : "Anyone with the link can edit this document live. Normal autosave rules apply. Stay connected and share privately."}{" "}
+                Direct WebRTC and Cloudflare STUN can reveal your IP address. Switching documents
+                disconnects you.
+              </p>
+              <Button disabled={changed} onClick={connectLink}>
+                {room ? "Join" : "Create share link"}
+              </Button>
+            </div>
+          )}
+          {!room && (
+            <details
+              className="space-y-3"
+              open={manual}
+              onToggle={(event) => setManual(event.currentTarget.open)}
+            >
+              <summary className="cursor-pointer text-muted-foreground">Manual connection</summary>
+              <p>
+                Direct WebRTC only. The host must stay connected. Exchange codes privately; they can
+                reveal IP addresses.
+              </p>
+              <p>
+                Hosting shares the current document’s text when connected. By default, edits stay in
+                a shared scratchpad until you apply them. No other files are shared.
+              </p>
+              <div className="space-y-2 rounded-md border p-3">
+                <label className="flex items-center gap-2 font-medium">
                   <input
-                    className={field}
-                    value={server}
-                    onChange={(event) => setServer(event.target.value)}
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    aria-invalid={invalidServer}
+                    type="checkbox"
+                    checked={useStun}
+                    onChange={(event) => setUseStun(event.target.checked)}
                   />
+                  Use STUN for different networks
                 </label>
-                {invalidServer && (
-                  <p role="alert">
-                    Use one stun:hostname:port address. TURN relays aren’t supported.
+                {useStun ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      When you create a code, this server sees your IP address and port, not your
+                      writing. Each person opts in separately.
+                    </p>
+                    <label className="block">
+                      STUN server
+                      <input
+                        className={field}
+                        value={server}
+                        onChange={(event) => setServer(event.target.value)}
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        aria-invalid={invalidServer}
+                      />
+                    </label>
+                    {invalidServer && (
+                      <p role="alert">
+                        Use one stun:hostname:port address. TURN relays aren’t supported.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No discovery server. Best on the same local network.
                   </p>
                 )}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                No discovery server. Best on the same local network.
-              </p>
-            )}
-          </div>
-          <label className="flex items-center gap-2 font-medium">
-            <input
-              type="checkbox"
-              checked={visual}
-              onChange={(event) => setVisual(event.target.checked)}
-            />
-            Live visual editing
-          </label>
-          {visual && (
-            <p>
-              All participants edit your current document in place and share cursors. Normal
-              autosave rules apply. Switching documents disconnects you.
-            </p>
+              </div>
+              <label className="flex items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={visual}
+                  onChange={(event) => setVisual(event.target.checked)}
+                />
+                Live visual editing
+              </label>
+              {visual && (
+                <p>
+                  All participants edit your current document in place and share cursors. Normal
+                  autosave rules apply. Switching documents disconnects you.
+                </p>
+              )}
+              <Button disabled={invalidServer || changed} onClick={() => void negotiate("host")}>
+                Create invite
+              </Button>
+              <label className="block">
+                Paste invite
+                <textarea
+                  maxLength={16384}
+                  className={field}
+                  value={incoming}
+                  onChange={(e) => setIncoming(e.target.value)}
+                />
+              </label>
+              {liveInvite(incoming) && (
+                <p role="status">
+                  Live visual editing: the host’s document opens in a new tab. Your edits and cursor
+                  are shared immediately. The host’s autosave rules apply. Your current document
+                  stays private.
+                </p>
+              )}
+              <Button
+                variant="outline"
+                disabled={invalidServer || !incoming || (liveInvite(incoming) && changed)}
+                onClick={() => void negotiate("guest")}
+              >
+                Create answer
+              </Button>
+            </details>
           )}
-          <Button disabled={invalidServer || changed} onClick={() => void negotiate("host")}>
-            Create invite
-          </Button>
-          <label className="block">
-            Paste invite
-            <textarea
-              maxLength={16384}
-              className={field}
-              value={incoming}
-              onChange={(e) => setIncoming(e.target.value)}
-            />
-          </label>
-          {liveInvite(incoming) && (
-            <p role="status">
-              Live visual editing: the host’s document opens in a new tab. Your edits and cursor are
-              shared immediately. The host’s autosave rules apply. Your current document stays
-              private.
-            </p>
-          )}
-          <Button
-            variant="outline"
-            disabled={invalidServer || !incoming || (liveInvite(incoming) && changed)}
-            onClick={() => void negotiate("guest")}
-          >
-            Create answer
-          </Button>
         </>
       )}
       {!adding && exchange}

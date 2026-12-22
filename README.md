@@ -12,15 +12,13 @@ Turn on **Review external edits** in Local history to compare incoming changes w
 
 ## Co-write with a group
 
-Enter an optional display name before creating an invite or answer. Names are shared with the group for this session only, not verified identities. Select the live connected count to see the host and guests, including yourself. Only connected participants count, not pending invites.
+Open **Co-write**, enter an optional display name, and select **Create share link**. Use **Copy link** to invite people privately. Guests open the same link, enter a name, and select **Join**. Names are unverified. Select the connected count to see the participants.
 
-One host connects to each guest via direct WebRTC links. There is no fixed participant cap. Larger groups depend on the host’s upload bandwidth, browser, and device. After the first connection, the host selects **Invite guest** and exchanges a fresh code pair for each additional person. New guests receive the latest shared text. The host’s browser forwards edits and cursor positions to everyone; it must stay connected. Guests can leave individually. The host leaving ends the session for everyone.
+Anyone with the link can edit the shared document while the room is open. The host’s autosave applies to everyone’s changes. Guests work in separate unsaved tabs. Make a checkpoint first: remote changes can reset local undo history. Keep the host tab open. The link expires when the host disconnects.
 
-For direct editing, the host checks **Live visual editing** before creating the invite. Participants edit prose, tables, and code in Write mode with colored peer cursors. The host’s autosave setting applies to everyone’s edits. Each guest receives a separate unsaved tab. Switching documents ends sharing; only invite someone you trust to edit the host document. Remote changes can reset local undo history, so make a checkpoint first. Leave the checkbox off to work in a separate scratchpad instead.
+The host connects directly to each guest and forwards edits and cursor positions. Cloudflare STUN helps discover network addresses. A hibernating Durable Object exchanges connection information, not document contents, and does not persist the room. There is no TURN fallback; some networks block direct connections. The number of active writers depends on the host’s browser, device and bandwidth.
 
-Open **Co-write** on each device. The host selects **Create invite** and privately sends the code to the guest. The guest pastes it, selects **Create answer**, and returns that code. The host pastes the answer and selects **Connect**. Codes can include network information; exchange them only with someone you trust.
-
-By default, WebRTC uses no discovery server, signaling service or relay. For different networks, each person can opt into **Use STUN** before creating their code. The default is Cloudflare (`stun:stun.cloudflare.com:3478`); you can substitute a trusted STUN hostname or IPv4 address and port. The server learns your network address, never the draft. Closing Co-write resets this option. No TURN fallback: if firewalls or NAT prevent a direct connection, try the same local network. Only the host’s current text and shared edits are sent, never workspace access. Large documents and pastes transfer in chunks. The browser may ask before receiving unusually large messages; available memory and browser performance still matter. The scratchpad is temporary. Disconnect, then **Apply to editor**, copy, or download the draft before leaving. Applying follows normal autosave rules. If the underlying document changed, copy or download instead.
+For offline collaboration, expand **Manual connection** on each device. Exchange an invite and answer privately for each guest. Leave STUN off to avoid discovery servers. Select **Live visual editing** for direct editing, or use the temporary scratchpad and apply, copy or download the draft before leaving.
 
 ## Working with agents
 

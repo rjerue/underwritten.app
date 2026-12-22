@@ -33,59 +33,79 @@ const markdownCheatSheet: MarkdownCheatSheetItem[] = [
 export function AboutPage() {
   return (
     <article className="mx-auto max-w-2xl space-y-5" data-testid="about-page">
-      <section className="rounded-[2rem] border border-border/80 bg-gradient-to-br from-background via-background to-muted/40 px-6 py-8 shadow-sm dark:bg-background dark:bg-none sm:px-8">
-        <div className="mb-4 text-xs font-semibold uppercase tracking-[0.24em] text-muted-foreground">
-          About
-        </div>
-        <h2 className="max-w-xl text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+      <header className="space-y-5 border-b pb-7 pt-6">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
           Local-first markdown editing
-        </h2>
-        <div className="mt-6 space-y-4 text-base leading-7 text-muted-foreground">
-          <p>
-            In our "agentic" world, I find myself writing a lot of markdown. I could not find a
-            local/web based markdown editor that I enjoyed, so I decided to make both in one.
-          </p>
-          <p>
-            Underwritten is a Progressive Web App, meaning you can save it to your computer and use
-            it like a regular application. Your drafts live in browser storage or in a folder you
-            explicitly choose. Underwritten does not have its own backend with independent access to
-            your notes.
-          </p>
-          <p>
-            The editor and the bridge are open source. You can inspect the full source at{" "}
-            <a
-              className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground/80"
-              href="https://github.com/rjerue/underwritten.app"
-              rel="noreferrer"
-              target="_blank"
-            >
-              github.com/rjerue/underwritten.app
-            </a>
-            .
-          </p>
-          <p>
-            <a
-              className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground/80"
-              href="https://github.com/rjerue/underwritten.app/issues"
-              rel="noreferrer"
-              target="_blank"
-            >
-              Problems? File an issue on github.
-            </a>
-          </p>
-        </div>
+        </h1>
+        <p className="text-base leading-7 text-muted-foreground">
+          I built Underwritten because I wanted to write Markdown in a browser and still work with
+          ordinary files on my computer. Use Write for editing, Read for a clean preview, or Raw to
+          work directly with the Markdown. You can also install Underwritten as an app.
+        </p>
+      </header>
+      <section className="space-y-3 py-2 text-sm leading-6 text-muted-foreground">
+        <h2 className="text-lg font-semibold text-foreground">Where your writing lives</h2>
+        <p>
+          Choose <strong>Origin Storage</strong> to keep files in this browser, or{" "}
+          <strong>Native Folder</strong> to work in a folder you choose on supported browsers.
+          Underwritten does not have its own backend with independent access to your notes.
+        </p>
+        <p>
+          Open <strong>Local history</strong> to compare saved versions, make a checkpoint or
+          restore a draft. History stays in this browser, even for native files. Clearing site data
+          removes history and browser files. Export a copy before switching browsers or devices.
+        </p>
       </section>
-
+      <section className="rounded-xl border bg-muted/20 p-5 text-sm">
+        <h2 className="mb-3 text-lg font-semibold">Workspace shortcuts</h2>
+        <dl className="space-y-2">
+          {[
+            ["Command palette", "Ctrl / ⌘ + Shift + P"],
+            ["Quick Open", "Ctrl / ⌘ + P"],
+            ["Search workspace", "Ctrl / ⌘ + Shift + F"],
+            ["Find in document", "Ctrl / ⌘ + F"],
+          ].map(([action, keys]) => (
+            <div key={action} className="flex flex-wrap items-baseline justify-between gap-1">
+              <dt>{action}</dt>
+              <dd>
+                <kbd className="font-mono text-xs text-muted-foreground">{keys}</kbd>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-4 leading-6 text-muted-foreground">
+          Use the magnifying glass to open the command palette. Choose Document outline to jump to a
+          heading, or Quick Open to switch files without leaving the keyboard.
+        </p>
+      </section>
+      <section className="space-y-3 py-2 text-sm leading-6 text-muted-foreground">
+        <h2 className="text-lg font-semibold text-foreground">Co-write with a group</h2>
+        <p>
+          Open <strong>Co-write</strong>, enter a display name and choose{" "}
+          <strong>Create share link</strong>. Anyone with the link can join and edit the current
+          document. Share it privately. The host’s autosave setting applies to everyone’s changes.
+          Guests work in a separate tab.
+        </p>
+        <p>
+          The host must stay connected. Cloudflare helps browsers exchange connection details,
+          including network addresses. Text and cursor positions travel directly between browsers
+          through the host, not through the signaling service. Some networks block direct
+          connections.
+        </p>
+        <p>
+          For offline collaboration on the same network, expand Manual connection and exchange
+          codes. Use the scratchpad to review changes before applying them.
+        </p>
+      </section>
       <section
-        className="rounded-[1.75rem] border border-border/80 bg-muted/30 px-6 py-6 shadow-sm sm:px-8"
+        className="rounded-xl border border-border/80 bg-muted/30 px-6 py-6 shadow-sm sm:px-8"
         data-testid="markdown-guide"
       >
         <div className="space-y-4">
           <div className="space-y-2">
             <h3 className="text-lg font-semibold text-foreground">Supported Markdown</h3>
             <p className="text-sm leading-6 text-muted-foreground">
-              Underwritten focuses on the common markdown syntax it can edit cleanly in write, read,
-              and raw mode. This is the documented cheat sheet for supported formatting.
+              Try these examples in Write or Raw mode, then switch to Read to preview them.
             </p>
           </div>
 
@@ -124,7 +144,7 @@ export function AboutPage() {
         </div>
       </section>
 
-      <section className="rounded-[1.75rem] border border-border/80 bg-background/80 px-6 py-6 shadow-sm sm:px-8">
+      <section className="rounded-xl border border-border/80 bg-background/80 px-6 py-6 shadow-sm sm:px-8">
         <div className="space-y-4">
           <h3 className="text-lg font-semibold text-foreground">Working with agents</h3>
           <p className="text-sm leading-6 text-muted-foreground">
@@ -133,13 +153,44 @@ export function AboutPage() {
             Save your changes before handing a file over. No bridge or CLI is required.
           </p>
           <p className="text-sm leading-6 text-muted-foreground">
-            For browser-only drafts or unsaved text, install the optional CLI with{" "}
+            For saved browser files, enable WebMCP in Settings → Agent Bridge on supported browsers.
+            It gives agents access to saved files in Origin Storage, not native folders or unsaved
+            edits. Access ends on reload.
+          </p>
+          <p className="text-sm leading-6 text-muted-foreground">
+            Turn on Review external edits in Local history to compare changes to the open file
+            before replacing your draft. Rejecting a change does not undo a write already made on
+            disk.
+          </p>
+          <p className="text-sm leading-6 text-muted-foreground">
+            For terminal access to the live editor, install the optional CLI with{" "}
             <code>npm install -g underwritten</code>. Enable the CLI bridge in Settings → Agent
             Bridge, keep this tab open, and run <code>underwritten workspace status</code> in a
             terminal.
           </p>
         </div>
       </section>
+      <footer className="space-y-2 border-t pt-5 text-sm text-muted-foreground">
+        <p>
+          Underwritten is open source.{" "}
+          <a
+            className="underline underline-offset-4 hover:text-foreground"
+            href="https://github.com/rjerue/underwritten.app"
+            rel="noreferrer"
+            target="_blank"
+          >
+            github.com/rjerue/underwritten.app
+          </a>
+        </p>
+        <a
+          className="inline-block underline underline-offset-4 hover:text-foreground"
+          href="https://github.com/rjerue/underwritten.app/issues"
+          rel="noreferrer"
+          target="_blank"
+        >
+          Problems? File an issue on GitHub.
+        </a>
+      </footer>
     </article>
   );
 }

@@ -8,6 +8,7 @@ async function prepareConnection(host: Page, guest: Page) {
   for (const page of [host, guest]) {
     await expect(page.getByTestId("workspace-collaborate")).toBeVisible();
     await page.getByTestId("workspace-collaborate").click();
+    await page.getByText("Manual connection", { exact: true }).click();
   }
   await button(host, "Create invite").click();
   const invite = await host.getByLabel("Your invite").inputValue();
@@ -161,6 +162,7 @@ test("large Unicode manuscripts and pastes sync without truncation", async ({
   const initial = "x".repeat(4095) + "📚" + "The quick brown fox. ".repeat(12000);
   await Promise.all([gotoEditor(host, createDraft([initial])), gotoEditor(guest)]);
   await host.getByTestId("workspace-collaborate").click();
+  await host.getByText("Manual connection", { exact: true }).click();
   await expect(button(host, "Create invite")).toBeEnabled({ timeout: 2000 });
   await button(host, "Close").click();
   await connect(host, guest, initial);
@@ -231,6 +233,7 @@ test("STUN is session-only, configurable and never accepts TURN", async ({ page 
   await gotoEditor(page, createDraft(["Opening"]));
   const open = page.getByTestId("workspace-collaborate");
   await open.click();
+  await page.getByText("Manual connection", { exact: true }).click();
   const toggle = page.getByRole("checkbox", { name: /Use STUN/ });
   await expect(toggle).not.toBeChecked();
   await toggle.check({ timeout: 2000 });
@@ -255,6 +258,7 @@ test("STUN is session-only, configurable and never accepts TURN", async ({ page 
   );
   await button(page, "Close").click();
   await open.click();
+  await page.getByText("Manual connection", { exact: true }).click();
   await expect(toggle).not.toBeChecked();
   await page.getByLabel("Paste invite").fill(
     JSON.stringify({
@@ -285,6 +289,7 @@ test("invalid signaling never starts RTC; oversized peer edits leave the last go
   });
   await Promise.all([gotoEditor(host, createDraft(["Opening"])), gotoEditor(guest)]);
   await guest.getByTestId("workspace-collaborate").click();
+  await guest.getByText("Manual connection", { exact: true }).click();
   await guest.getByLabel("Paste invite").fill("not an invite");
   await button(guest, "Create answer").click();
   await expect(guest.getByText(/Could not connect/)).toBeVisible();

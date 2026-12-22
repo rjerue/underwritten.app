@@ -5,8 +5,10 @@ const count = (p: Page) => p.getByTestId("participant-count");
 const invite = (p: Page) => button(p, "Invite guest");
 async function add(host: Page, guest: Page, n: number, live: boolean) {
   await guest.getByTestId("workspace-collaborate").click();
+  await guest.getByText("Manual connection", { exact: true }).click();
   if (n === 2) {
     await host.getByTestId("workspace-collaborate").click();
+    await host.getByText("Manual connection", { exact: true }).click();
     await host.getByLabel("Display name").fill("River");
     if (live) await host.getByLabel("Live visual editing").check();
     await button(host, "Create invite").click();

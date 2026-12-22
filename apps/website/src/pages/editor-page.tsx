@@ -33,7 +33,6 @@ import { DocumentTabs } from "../components/document-tabs";
 import { type RenderElementProps, type RenderLeafProps, ReactEditor, withReact } from "slate-react";
 import { Image as ImageIcon, Link2, Settings2, X } from "lucide-react";
 
-import { BrandNavigation } from "../components/brand-navigation";
 import type { Destination } from "../lib/palette-files";
 import { CommandPalette } from "../components/command-palette";
 import {
@@ -4332,94 +4331,109 @@ export function EditorPage() {
               })
             }
           />
-          <div className="min-w-0 flex-1 px-6 pt-4 pb-28 lg:px-8 lg:pb-8">
+          <div className="min-w-0 flex-1 px-4 pt-1 pb-28 sm:px-6 lg:px-8 lg:pb-8">
             <div className={getPageWidthClass(pageWidthMode)} data-testid="page-width-container">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 max-sm:[&_a]:text-xs max-sm:[&_a]:tracking-normal">
-                  <BrandNavigation />
-                  <CommandPalette
-                    folder={
-                      fileStorageMode === "origin-private" ? undefined : nativeDirectoryHandle
-                    }
-                    getTabs={paletteTabs}
-                    activeTab={activeIndex}
-                    navigate={navigatePalette}
-                    commands={[
-                      { label: "New tab", run: () => createNewFile() },
-                      { label: "Save file", run: () => void persistCurrentFile() },
-                      { label: "Save file as…", run: () => void persistCurrentFile(null) },
-                      { label: "Find and replace", run: () => openFindReplace(true) },
-                      { label: "Export file", run: exportCurrentFileToDisk },
-                      { label: "Export workspace", run: () => void exportWorkspaceToDisk() },
-                      { label: "Settings", run: () => setShowSettingsDialog(true) },
-                      {
-                        label: "Version history",
-                        run: () =>
-                          document
-                            .querySelector<HTMLButtonElement>("[data-testid=workspace-history]")
-                            ?.click(),
-                      },
-                      {
-                        label: "Collaborate",
-                        run: () =>
-                          document
-                            .querySelector<HTMLButtonElement>("[data-testid=workspace-collaborate]")
-                            ?.click(),
-                      },
-                    ]}
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    type="button"
-                    aria-label="Open settings"
-                    data-testid="open-settings"
-                    onClick={() => setShowSettingsDialog(true)}
-                  >
-                    <Settings2 className="h-4 w-4" />
-                  </Button>
-                  <WorkspaceHistory
-                    path={currentFilePath}
-                    native={fileStorageMode === "native-folder"}
-                    folder={nativeDirectoryHandle}
-                    text={currentMarkdown}
-                    review={reviewEdits}
-                    toggle={(enabled) => {
-                      setReviewEdits(enabled);
-                      try {
-                        localStorage.setItem("underwritten.review-edits", String(enabled));
-                      } catch {
-                        setFileError("Review preference applies only to this session.");
-                      }
-                    }}
-                    saved={lastSavedMarkdown}
-                    restore={(markdown) => {
-                      if (currentMarkdownRef.current !== currentMarkdown) return;
-                      const parsed = parseDocumentContent(markdown, documentFormat);
-                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
-                    }}
-                  />
-                  <ModeToggle />
-                  <Cowrite
-                    markdown={currentMarkdown}
-                    live={{ editor, start: startLive, receive: receiveLive }}
-                    identity={JSON.stringify([fileStorageMode, currentFilePath, documentFormat])}
-                    folder={nativeDirectoryHandle}
-                    epoch={documentEpoch}
-                    conflict={!!externalFileConflict}
-                    onApply={(text) => {
-                      const parsed = parseDocumentContent(text, documentFormat);
-                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
-                    }}
-                  />
-                </div>
-              </div>
-
               <div className="sticky top-0 z-30 mb-4">
                 <div className="relative -mx-2 overflow-visible bg-gradient-to-b from-background via-background/95 to-background/75 px-2 pt-2 pb-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
                   <EditorToolbar
+                    actions={
+                      <>
+                        {" "}
+                        <CommandPalette
+                          folder={
+                            fileStorageMode === "origin-private" ? undefined : nativeDirectoryHandle
+                          }
+                          getTabs={paletteTabs}
+                          activeTab={activeIndex}
+                          navigate={navigatePalette}
+                          commands={[
+                            { label: "New tab", run: () => createNewFile() },
+                            { label: "Save file", run: () => void persistCurrentFile() },
+                            { label: "Save file as…", run: () => void persistCurrentFile(null) },
+                            { label: "Find and replace", run: () => openFindReplace(true) },
+                            { label: "Export file", run: exportCurrentFileToDisk },
+                            { label: "Export workspace", run: () => void exportWorkspaceToDisk() },
+                            { label: "Settings", run: () => setShowSettingsDialog(true) },
+                            {
+                              label: "Version history",
+                              run: () =>
+                                document
+                                  .querySelector<HTMLButtonElement>(
+                                    "[data-testid=workspace-history]",
+                                  )
+                                  ?.click(),
+                            },
+                            {
+                              label: "Collaborate",
+                              run: () =>
+                                document
+                                  .querySelector<HTMLButtonElement>(
+                                    "[data-testid=workspace-collaborate]",
+                                  )
+                                  ?.click(),
+                            },
+                          ]}
+                        />
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          type="button"
+                          aria-label="Open settings"
+                          data-testid="open-settings"
+                          onClick={() => setShowSettingsDialog(true)}
+                        >
+                          <Settings2 className="h-4 w-4" />
+                        </Button>
+                        <WorkspaceHistory
+                          path={currentFilePath}
+                          native={fileStorageMode === "native-folder"}
+                          folder={nativeDirectoryHandle}
+                          text={currentMarkdown}
+                          review={reviewEdits}
+                          toggle={(enabled) => {
+                            setReviewEdits(enabled);
+                            try {
+                              localStorage.setItem("underwritten.review-edits", String(enabled));
+                            } catch {
+                              setFileError("Review preference applies only to this session.");
+                            }
+                          }}
+                          saved={lastSavedMarkdown}
+                          restore={(markdown) => {
+                            if (currentMarkdownRef.current !== currentMarkdown) return;
+                            const parsed = parseDocumentContent(markdown, documentFormat);
+                            replaceEditorDocument(
+                              title,
+                              parsed.value,
+                              parsed.tables,
+                              parsed.codeBlocks,
+                            );
+                          }}
+                        />
+                        <ModeToggle />
+                        <Cowrite
+                          markdown={currentMarkdown}
+                          live={{ editor, start: startLive, receive: receiveLive }}
+                          identity={JSON.stringify([
+                            fileStorageMode,
+                            currentFilePath,
+                            documentFormat,
+                          ])}
+                          folder={nativeDirectoryHandle}
+                          epoch={documentEpoch}
+                          conflict={!!externalFileConflict}
+                          onApply={(text) => {
+                            const parsed = parseDocumentContent(text, documentFormat);
+                            replaceEditorDocument(
+                              title,
+                              parsed.value,
+                              parsed.tables,
+                              parsed.codeBlocks,
+                            );
+                          }}
+                        />
+                      </>
+                    }
                     documentFormat={documentFormat}
                     editor={editor}
                     onInsertCodeBlock={() => insertCodeBlock()}

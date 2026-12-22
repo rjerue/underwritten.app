@@ -2,11 +2,17 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "underwritten-web",
   "compatibility_date": "2026-03-15",
+  "main": "./worker/signaling.js",
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "InviteRoom" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InviteRoom"] }],
   "assets": {
-    "directory": "./dist",
+    "directory": "./dist/client",
+    "run_worker_first": ["/api/cowrite/*"],
     "not_found_handling": "single-page-application",
   },
   "observability": {
-    "enabled": true,
+    "enabled": false,
   },
 }

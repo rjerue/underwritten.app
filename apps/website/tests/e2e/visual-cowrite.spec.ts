@@ -4,7 +4,10 @@ import { gotoEditor, createDraft, editor } from "./helpers";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 async function connect(host: Page, guest: Page) {
-  for (const page of [host, guest]) await page.getByTestId("workspace-collaborate").click();
+  for (const page of [host, guest]) {
+    await page.getByTestId("workspace-collaborate").click();
+    await page.getByText("Manual connection", { exact: true }).click();
+  }
   const live = host.getByRole("checkbox", { name: "Live visual editing" });
   await expect(live).toBeVisible();
   await expect(live).not.toBeChecked();

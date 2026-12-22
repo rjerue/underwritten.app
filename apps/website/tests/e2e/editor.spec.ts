@@ -262,7 +262,7 @@ test.describe("editor core flows", () => {
     ).resolves.toBeNull();
   });
 
-  test("about page is available from the title bar without losing the draft", async ({ page }) => {
+  test("about page is available from the explorer without losing the draft", async ({ page }) => {
     await gotoEditor(page, createDraft(["About page draft"], { title: "Private Notes" }));
 
     await page.getByTestId("about-nav").click();
@@ -289,14 +289,14 @@ test.describe("editor core flows", () => {
     await expect(page.getByRole("heading", { name: "Working with agents" })).toBeVisible();
     await expect(page.getByText("Open the same folder")).toBeVisible();
     await expect(page.getByText("underwritten workspace status")).toBeVisible();
-    await expect(page.getByText("Problems? File an issue on github")).toBeVisible();
+    await expect(page.getByText("Problems? File an issue on GitHub")).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Problems? File an issue on github" }),
+      page.getByRole("link", { name: "Problems? File an issue on GitHub" }),
     ).toHaveAttribute("href", "https://github.com/rjerue/underwritten.app/issues");
     await expect(
       page.getByRole("link", { name: "github.com/rjerue/underwritten.app" }),
     ).toHaveAttribute("href", "https://github.com/rjerue/underwritten.app");
-    await expect(page.getByRole("link", { name: "Problems? File an issue on github" })).toHaveCSS(
+    await expect(page.getByRole("link", { name: "Problems? File an issue on GitHub" })).toHaveCSS(
       "cursor",
       "pointer",
     );

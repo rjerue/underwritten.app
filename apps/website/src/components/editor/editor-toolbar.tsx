@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { ReactNode, Dispatch, SetStateAction } from "react";
 
 import {
   Bold,
@@ -31,6 +31,7 @@ import {
 } from "../../editor/slate-commands";
 
 type EditorToolbarProps = {
+  actions: ReactNode;
   documentFormat: DocumentFormat;
   editor: Editor;
   onInsertCodeBlock: () => void;
@@ -42,6 +43,7 @@ type EditorToolbarProps = {
 };
 
 export function EditorToolbar({
+  actions,
   documentFormat,
   editor,
   onInsertCodeBlock,
@@ -132,7 +134,7 @@ export function EditorToolbar({
   };
 
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2">
+    <div className="editor-tools" data-testid="editor-tools">
       <div
         className="flex items-center overflow-hidden rounded-md border border-border text-sm"
         data-testid="view-mode-toggle"
@@ -145,7 +147,7 @@ export function EditorToolbar({
               event.preventDefault();
               onViewModeChange(mode);
             }}
-            className={`px-3 py-1.5 capitalize transition-colors focus:outline-none ${
+            className={`px-2.5 py-1.5 capitalize transition-colors focus:outline-none ${
               viewMode === mode
                 ? "bg-foreground font-medium text-background"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -159,12 +161,10 @@ export function EditorToolbar({
       </div>
 
       {viewMode === "write" ? (
-        <>
-          <div className="mx-1 h-6 w-px bg-border" />
-
+        <div className="format-tools">
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Bold"
             data-testid="toolbar-bold"
             onMouseDown={(event) => {
@@ -176,8 +176,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Italic"
             data-testid="toolbar-italic"
             onMouseDown={(event) => {
@@ -189,8 +189,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Underline"
             data-testid="toolbar-underline"
             onMouseDown={(event) => {
@@ -202,8 +202,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Strikethrough"
             data-testid="toolbar-strikethrough"
             onMouseDown={(event) => {
@@ -215,8 +215,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Link"
             data-testid="toolbar-link"
             onMouseDown={(event) => {
@@ -228,8 +228,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Image"
             data-testid="toolbar-image"
             onMouseDown={(event) => {
@@ -241,8 +241,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Code"
             data-testid="toolbar-code"
             onMouseDown={(event) => {
@@ -256,8 +256,8 @@ export function EditorToolbar({
           <div className="mx-1 h-6 w-px bg-border" />
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             data-testid="toolbar-heading"
             onMouseDown={(event) => {
               event.preventDefault();
@@ -268,8 +268,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Blockquote"
             data-testid="toolbar-blockquote"
             onMouseDown={(event) => {
@@ -281,8 +281,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Bulleted List"
             data-testid="toolbar-bulleted-list"
             onMouseDown={(event) => {
@@ -294,8 +294,8 @@ export function EditorToolbar({
           </Button>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Numbered List"
             data-testid="toolbar-numbered-list"
             onMouseDown={(event) => {
@@ -306,10 +306,10 @@ export function EditorToolbar({
             <ListOrdered className="h-4 w-4" />
           </Button>
 
-          <div className="relative">
+          <div className="shrink-0">
             <Button
-              variant="outline"
-              size="sm"
+              variant="ghost"
+              size="icon-sm"
               aria-label="Insert Table"
               data-testid="toolbar-table"
               onMouseDown={(event) => {
@@ -321,7 +321,7 @@ export function EditorToolbar({
             </Button>
 
             {showTableSelector ? (
-              <div className="absolute left-0 top-full z-50 mt-1">
+              <div className="absolute right-0 top-full z-50 mt-1">
                 <TableSizeSelector
                   onSelect={(rows, cols) => {
                     onInsertTable(rows, cols);
@@ -333,8 +333,8 @@ export function EditorToolbar({
           </div>
 
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Code Block"
             data-testid="toolbar-code-block"
             onMouseDown={(event) => {
@@ -344,8 +344,9 @@ export function EditorToolbar({
           >
             <FileCode2 className="h-4 w-4" />
           </Button>
-        </>
+        </div>
       ) : null}
+      <div className="workspace-actions">{actions}</div>
     </div>
   );
 }

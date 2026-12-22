@@ -8,7 +8,10 @@ async function invite(host: Page, guest: Page) {
     gotoEditor(host, createDraft(["Opening"])),
     gotoEditor(guest, createDraft(["Private"])),
   ]);
-  for (const page of [host, guest]) await page.getByTestId("workspace-collaborate").click();
+  for (const page of [host, guest]) {
+    await page.getByTestId("workspace-collaborate").click();
+    await page.getByText("Manual connection", { exact: true }).click();
+  }
   const toggle = host.getByLabel("Live visual editing");
   await expect(toggle).not.toBeChecked();
   await toggle.check();

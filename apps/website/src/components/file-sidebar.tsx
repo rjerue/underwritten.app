@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { BrandNavigation } from "./brand-navigation";
 import { dirname } from "../editor/markdown";
 import type { BrowserTreeEntry, FileStorageMode } from "../lib/file-system";
 import { Button } from "./ui/button";
@@ -777,7 +778,13 @@ export function FileSidebar({
           )}
         </div>
       )}
-      <div className="mt-auto flex items-center gap-2 border-t border-border/60 px-1 pt-3 text-xs text-muted-foreground">
+      <div
+        className={
+          currentFilePath
+            ? "flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground"
+            : "sr-only"
+        }
+      >
         <FileText className="size-3.5 shrink-0" />
         <span
           className="truncate"
@@ -787,6 +794,9 @@ export function FileSidebar({
           {currentFilePath ?? "Not saved yet"}
         </span>
       </div>
+      <footer className="mt-auto -mb-2 shrink-0 border-t border-border pt-2">
+        <BrandNavigation variant="sidebar" />
+      </footer>
     </div>
   );
 
@@ -859,7 +869,7 @@ export function FileSidebar({
 
   return (
     <aside
-      className={`w-full shrink-0 bg-muted/30 transition-[width,padding] lg:top-0 lg:bottom-0 lg:z-20 lg:flex lg:h-screen lg:flex-col lg:overflow-hidden ${sidebarPositionClass} ${sidebarDividerClass} ${
+      className={`w-full shrink-0 bg-muted/30 lg:top-0 lg:bottom-0 lg:z-20 lg:flex lg:h-screen lg:flex-col lg:overflow-hidden ${sidebarPositionClass} ${sidebarDividerClass} ${
         collapsed ? "px-1 py-3 lg:w-14" : "px-3 py-4 lg:w-80"
       }`}
       data-collapsed={collapsed}
@@ -893,7 +903,16 @@ export function FileSidebar({
         ) : null}
       </div>
 
-      {collapsed ? renderCompactActionButtons("column") : renderExpandedContent()}
+      {collapsed ? (
+        <>
+          {renderCompactActionButtons("column")}
+          <div className="mt-auto flex justify-center">
+            <BrandNavigation variant="compact" />
+          </div>
+        </>
+      ) : (
+        renderExpandedContent()
+      )}
     </aside>
   );
 }
