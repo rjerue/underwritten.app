@@ -225,7 +225,7 @@ test.describe("table workflows", () => {
     );
 
     await page.getByTestId("mode-write").click();
-    await page.getByText("HERE").click();
+    await page.getByTestId("editor-surface").getByText("HERE", { exact: true }).click();
     await page.keyboard.press("Home");
     await page.getByTestId("toolbar-numbered-list").click();
 
