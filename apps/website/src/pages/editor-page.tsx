@@ -34,6 +34,8 @@ import { type RenderElementProps, type RenderLeafProps, ReactEditor, withReact }
 import { Image as ImageIcon, Link2, Settings2, X } from "lucide-react";
 
 import { BrandNavigation } from "../components/brand-navigation";
+import type { Destination } from "../lib/palette-files";
+import { CommandPalette } from "../components/command-palette";
 import {
   CodeBlockEditor,
   type CodeBlockNavigationApi,
@@ -50,6 +52,9 @@ import {
 import { EditorToolbar } from "../components/editor/editor-toolbar";
 import { FileSidebar } from "../components/file-sidebar";
 import { ModeToggle } from "../components/mode-toggle";
+import { backupForReview, ReviewChanges, WorkspaceHistory } from "../components/workspace-history";
+import { applyLiveValue, captureLiveSelection, parseLiveMarkdown } from "../editor/live-document";
+import { Cowrite } from "../components/cowrite";
 import { SettingsDialog } from "../components/settings-dialog";
 import { TableEditor, type TableNavigationApi } from "../components/table-editor";
 import { Button } from "../components/ui/button";
@@ -94,6 +99,7 @@ import {
   sanitizeFilePath,
   sanitizeFolderPath,
   serializeMarkdown,
+  serializeMarkdownFragment,
   suggestFileName,
   titleFromFileName,
 } from "../editor/markdown";
@@ -969,6 +975,13 @@ export function EditorPage() {
   const [autosaveEnabled, setAutosaveEnabled] = useState(
     initialWorkspace?.autosaveEnabled ?? defaultAutosaveEnabled,
   );
+  const [reviewEdits, setReviewEdits] = useState(() => {
+    try {
+      return localStorage.getItem("underwritten.review-edits") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [webEnabled, setWebEnabled] = useState(false);
   const [bridgeEnabled, setBridgeEnabled] = useState(
     initialWorkspace?.bridgeEnabled ?? defaultBridgeEnabled,
@@ -997,7 +1010,6 @@ export function EditorPage() {
   );
   const [bridgeFlashbar, setBridgeFlashbar] = useState<BridgeFlashbar | null>(null);
   const [lastSavedMarkdown, setLastSavedMarkdown] = useState<string | null>(null);
-  const [tableRenderVersion, setTableRenderVersion] = useState(0);
   const [nativeDirectoryHandle, setNativeDirectoryHandle] =
     useState<FileSystemDirectoryHandle | null>(null);
   const [nativeDirectoryReady, setNativeDirectoryReady] = useState(false);
@@ -1100,8 +1112,6 @@ export function EditorPage() {
     () => serializeMarkdown(value, tables, codeBlocks),
     [codeBlocks, tables, value],
   );
-  const tableIdentityKey = useMemo(() => tables.map((table) => table.id).join("|"), [tables]);
-  const renderTables = useMemo(() => tables, [tableIdentityKey, tableRenderVersion]);
   const currentFingerprint = useMemo(
     () => buildDocumentFingerprint(title, currentMarkdown),
     [currentMarkdown, title],
@@ -1633,7 +1643,6 @@ export function EditorPage() {
       setCodeBlocks(nextCodeBlocks);
       setValue(normalizedValue);
       setTables(nextTables);
-      setTableRenderVersion((previous) => previous + 1);
     },
     [editor],
   );
@@ -2023,11 +2032,16 @@ export function EditorPage() {
     [expandedDirectories, loadDirectoryEntries],
   );
 
-  function createNewFile(discard = false) {
+  function createNewFile(discard = false, draft?: ReturnType<typeof parseDocumentContent>) {
     pendingOpen.current++;
     if (!discard) park();
 
-    replaceEditorDocument("", blankDocumentValue, [], []);
+    replaceEditorDocument(
+      "",
+      draft?.value ?? blankDocumentValue,
+      draft?.tables ?? [],
+      draft?.codeBlocks ?? [],
+    );
     setCurrentFilePath(null);
     setDocumentFormat("markdown");
     setViewMode("write");
@@ -2038,6 +2052,33 @@ export function EditorPage() {
     clearExternalFileConflict();
     setFileError(null);
   }
+
+  function startLive(role: "host" | "guest", markdown: string) {
+    if (role === "guest") {
+      createNewFile(false, parseLiveMarkdown(markdown));
+    } else if (documentFormat === "markdown") {
+      setViewMode("write");
+    }
+  }
+
+  const restoreLiveSelection = useRef<ReturnType<typeof captureLiveSelection>>(undefined);
+  useLayoutEffect(() => {
+    restoreLiveSelection.current?.();
+    restoreLiveSelection.current = undefined;
+  });
+
+  function receiveLive(markdown: string) {
+    const next =
+      documentFormat === "markdown"
+        ? parseLiveMarkdown(markdown, { value, tables, codeBlocks })
+        : parseDocumentContent(markdown, documentFormat);
+    restoreLiveSelection.current = captureLiveSelection();
+    if (viewMode === "write") applyLiveValue(editor, next.value);
+    setValue(viewMode === "write" ? editor.children : next.value);
+    setCodeBlocks(next.codeBlocks);
+    setTables(next.tables);
+  }
+
   function closeTab(index: number) {
     const item = buffers[index] ?? snapshot();
     if (
@@ -2618,6 +2659,11 @@ export function EditorPage() {
         );
         if (!isCurrent()) return;
 
+        if (reviewEdits && diskMarkdown !== (knownSavedMarkdown ?? currentMarkdownRef.current)) {
+          markExternalFileConflict(currentFilePath, diskMarkdown);
+          return;
+        }
+
         if (knownSavedMarkdown === null) {
           if (diskMarkdown === currentMarkdownRef.current) {
             setLastSavedMarkdown(diskMarkdown);
@@ -2673,10 +2719,45 @@ export function EditorPage() {
     markExternalFileConflict,
     nativeDirectoryHandle,
     nativeDirectoryReady,
+    reviewEdits,
   ]);
+
+  const [proposal, setProposal] = useState<{
+    markdown: string;
+    epoch: number;
+    path: string | null;
+    fingerprint: string;
+  } | null>(null);
+  const pendingProposal = useRef(proposal);
+  useLayoutEffect(() => {
+    pendingProposal.current = proposal;
+    if (
+      proposal &&
+      (!reviewEdits ||
+        proposal.epoch !== documentEpoch.current ||
+        proposal.path !== currentFilePath ||
+        externalFileConflict)
+    ) {
+      setProposal(null);
+    }
+  });
 
   const replaceCurrentDocumentFromBridge = useCallback(
     async (markdown: string, action: BridgeFlashbar["action"] = "replace_current_document") => {
+      if (reviewEdits) {
+        if (pendingProposal.current || externalFileConflictRef.current) {
+          throw new Error("Finish the pending edit review first.");
+        }
+        setProposal({
+          markdown,
+          epoch: documentEpoch.current,
+          path: currentFilePath,
+          fingerprint: currentFingerprint,
+        });
+        throw new Error(
+          "Submitted for review. Not applied or saved; check the document after approval.",
+        );
+      }
       const parsedDocument = parseDocumentContent(markdown, documentFormat);
 
       replaceEditorDocument(
@@ -2693,7 +2774,15 @@ export function EditorPage() {
 
       return createBridgeDocumentSnapshot(markdown);
     },
-    [createBridgeDocumentSnapshot, documentFormat, replaceEditorDocument, title],
+    [
+      createBridgeDocumentSnapshot,
+      currentFilePath,
+      currentFingerprint,
+      documentFormat,
+      replaceEditorDocument,
+      reviewEdits,
+      title,
+    ],
   );
 
   const applyMarkdownEditsFromBridge = useCallback(
@@ -2752,6 +2841,7 @@ export function EditorPage() {
           return await deleteWorkspacePathFromBridge(action.path, action.force);
 
         case "save_document":
+          if (pendingProposal.current) throw new Error("Finish the pending edit review first.");
           return await saveDocumentFromBridge(action.path);
 
         case "get_current_document":
@@ -2826,8 +2916,10 @@ export function EditorPage() {
       buffers.some((b) => b?.path === path && b.dirty) ||
       (currentFilePath === path && (hasUnsavedChanges || !!externalFileConflict)),
     changed: async (path, content) => {
-      if (currentFilePath === path && !hasUnsavedChanges && !externalFileConflict)
-        loadCurrentFileFromDisk(path, content);
+      if (currentFilePath === path && !hasUnsavedChanges && !externalFileConflict) {
+        if (reviewEdits) markExternalFileConflict(path, content);
+        else loadCurrentFileFromDisk(path, content);
+      }
       await expandWorkspacePath(path);
     },
   });
@@ -3546,7 +3638,6 @@ export function EditorPage() {
       setValue(normalizeDocumentValue(parsedDocument.value));
       setCodeBlocks(parsedDocument.codeBlocks);
       setTables(parsedDocument.tables);
-      setTableRenderVersion((previous) => previous + 1);
       setShowTableSelector(false);
     },
     [documentFormat],
@@ -3861,7 +3952,7 @@ export function EditorPage() {
 
       if (tableMatch && viewMode === "write") {
         const tableId = tableMatch[1];
-        const table = renderTables.find((currentTable) => currentTable.id === tableId);
+        const table = tables.find((currentTable) => currentTable.id === tableId);
 
         if (table) {
           return (
@@ -3873,7 +3964,7 @@ export function EditorPage() {
                 />
               ) : null}
               <TableEditor
-                initialData={table.data}
+                data={table.data}
                 onChange={(data) => updateTable(tableId, data)}
                 onDelete={() => deleteTable(tableId)}
                 onExitAfterEnd={() => moveCursorAfterTable(tableId)}
@@ -3975,7 +4066,7 @@ export function EditorPage() {
       moveCursorBeforeTable,
       registerCodeBlockNavigation,
       registerTableNavigation,
-      renderTables,
+      tables,
       showLineNumbers,
       updateCodeBlock,
       updateCodeBlockLanguage,
@@ -4088,6 +4179,79 @@ export function EditorPage() {
 
   useApplyAppearanceSettings(appearanceSettings);
 
+  const paletteTabs = useCallback(
+    () =>
+      buffers.map((item, tab) => ({
+        path: item ? item.path || item.title || "Untitled" : currentFilePath || title || "Untitled",
+        untitled: !(item ? item.path : currentFilePath),
+        text: item ? serializeMarkdown(item.value, item.tables, item.codeBlocks) : currentMarkdown,
+        tab,
+      })),
+    [buffers, currentFilePath, currentMarkdown, title],
+  );
+
+  // Wait for the selected tab's React commit, not just completion of the file read.
+  // A frame scheduled during a pending render can still see the previous tab.
+  const [paletteTarget, setPaletteTarget] = useState<(Destination & { request: number }) | null>(
+    null,
+  );
+  async function navigatePalette(destination: Destination) {
+    const { file, offset } = destination;
+    if (file.tab !== undefined) restoreTab(file.tab);
+    else {
+      const expected = pendingOpen.current + 1;
+      await loadDocumentFromFile(file.path);
+      if (pendingOpen.current !== expected) return;
+    }
+    if (offset !== undefined) setPaletteTarget({ ...destination, request: pendingOpen.current });
+  }
+  useEffect(() => {
+    if (!paletteTarget || paletteTarget.offset === undefined) return;
+    const { file, offset, length = 0, request } = paletteTarget;
+    const frame = requestAnimationFrame(() => {
+      setPaletteTarget(null);
+      if (
+        request !== pendingOpen.current ||
+        capture.current().path !== (file.untitled ? null : file.path)
+      )
+        return;
+      setFindReplaceOpen(false);
+      const current = capture.current();
+      // Embedded tables and code blocks occupy one Slate node but several source lines.
+      if (current.viewMode !== "raw") {
+        let remaining = offset;
+        for (const [block, node] of current.value.entries()) {
+          const source = serializeMarkdownFragment([node], current.tables, current.codeBlocks);
+          if (remaining > source.length) {
+            remaining -= source.length + 1;
+            continue;
+          }
+          if (!isParagraphNode(node) || isEmbeddedBlockPlaceholder(getNodeText(node))) break;
+          for (const [leaf, child] of node.children.entries()) {
+            if (remaining >= child.text.length) {
+              remaining -= child.text.length;
+              continue;
+            }
+            if (remaining + length > child.text.length) break;
+            if (current.viewMode === "read") flushSync(() => setViewMode("write"));
+            if (
+              revealWriteFindMatch(
+                { path: [block, leaf], startOffset: remaining, endOffset: remaining + length },
+                true,
+              )
+            )
+              return;
+            break;
+          }
+          break;
+        }
+      }
+      flushSync(() => setViewMode("raw"));
+      revealRawFindMatch({ startOffset: offset, endOffset: offset + length }, true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [paletteTarget, revealRawFindMatch, revealWriteFindMatch]);
+
   const saveBlockedByExternalConflict =
     externalFileConflict !== null && !externalFileConflict.acknowledged;
   const sidebarDesktopOffsetClass = getSidebarDesktopOffsetClass(sidebarSide, sidebarCollapsed);
@@ -4170,8 +4334,41 @@ export function EditorPage() {
           />
           <div className="min-w-0 flex-1 px-6 pt-4 pb-28 lg:px-8 lg:pb-8">
             <div className={getPageWidthClass(pageWidthMode)} data-testid="page-width-container">
-              <div className="mb-4 flex items-center justify-between gap-4">
-                <BrandNavigation />
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 max-sm:[&_a]:text-xs max-sm:[&_a]:tracking-normal">
+                  <BrandNavigation />
+                  <CommandPalette
+                    folder={
+                      fileStorageMode === "origin-private" ? undefined : nativeDirectoryHandle
+                    }
+                    getTabs={paletteTabs}
+                    activeTab={activeIndex}
+                    navigate={navigatePalette}
+                    commands={[
+                      { label: "New tab", run: () => createNewFile() },
+                      { label: "Save file", run: () => void persistCurrentFile() },
+                      { label: "Save file as…", run: () => void persistCurrentFile(null) },
+                      { label: "Find and replace", run: () => openFindReplace(true) },
+                      { label: "Export file", run: exportCurrentFileToDisk },
+                      { label: "Export workspace", run: () => void exportWorkspaceToDisk() },
+                      { label: "Settings", run: () => setShowSettingsDialog(true) },
+                      {
+                        label: "Version history",
+                        run: () =>
+                          document
+                            .querySelector<HTMLButtonElement>("[data-testid=workspace-history]")
+                            ?.click(),
+                      },
+                      {
+                        label: "Collaborate",
+                        run: () =>
+                          document
+                            .querySelector<HTMLButtonElement>("[data-testid=workspace-collaborate]")
+                            ?.click(),
+                      },
+                    ]}
+                  />
+                </div>
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -4183,7 +4380,40 @@ export function EditorPage() {
                   >
                     <Settings2 className="h-4 w-4" />
                   </Button>
+                  <WorkspaceHistory
+                    path={currentFilePath}
+                    native={fileStorageMode === "native-folder"}
+                    folder={nativeDirectoryHandle}
+                    text={currentMarkdown}
+                    review={reviewEdits}
+                    toggle={(enabled) => {
+                      setReviewEdits(enabled);
+                      try {
+                        localStorage.setItem("underwritten.review-edits", String(enabled));
+                      } catch {
+                        setFileError("Review preference applies only to this session.");
+                      }
+                    }}
+                    saved={lastSavedMarkdown}
+                    restore={(markdown) => {
+                      if (currentMarkdownRef.current !== currentMarkdown) return;
+                      const parsed = parseDocumentContent(markdown, documentFormat);
+                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
+                    }}
+                  />
                   <ModeToggle />
+                  <Cowrite
+                    markdown={currentMarkdown}
+                    live={{ editor, start: startLive, receive: receiveLive }}
+                    identity={JSON.stringify([fileStorageMode, currentFilePath, documentFormat])}
+                    folder={nativeDirectoryHandle}
+                    epoch={documentEpoch}
+                    conflict={!!externalFileConflict}
+                    onApply={(text) => {
+                      const parsed = parseDocumentContent(text, documentFormat);
+                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
+                    }}
+                  />
                 </div>
               </div>
 
@@ -4341,7 +4571,81 @@ export function EditorPage() {
                 />
               </div>
 
-              {externalFileConflict ? (
+              {reviewEdits && externalFileConflict ? (
+                <BottomFlashbar className="bg-background" testId="edit-review">
+                  <ReviewChanges
+                    before={currentMarkdown}
+                    after={externalFileConflict.diskMarkdown}
+                    saveAs={() => void persistCurrentFile(null)}
+                    accept={async () => {
+                      const epoch = documentEpoch.current;
+                      const path = externalFileConflict.filePath;
+                      const valid = () =>
+                        documentEpoch.current === epoch &&
+                        currentFilePathRef.current === path &&
+                        currentFingerprintRef.current === currentFingerprint &&
+                        externalFileConflictRef.current === externalFileConflict;
+                      if (!valid()) return false;
+                      const folder =
+                        fileStorageMode === "native-folder" ? nativeDirectoryHandle : null;
+                      if (fileStorageMode === "native-folder" && !folder) return false;
+                      const latest = await readFile(fileStorageMode, nativeDirectoryHandle, path);
+                      if (!valid()) return false;
+                      if (latest !== externalFileConflict.diskMarkdown) {
+                        markExternalFileConflict(path, latest);
+                        return false;
+                      }
+                      if (!(await backupForReview({ path, folder }, currentMarkdown)))
+                        return "cancelled";
+                      const disk = await readFile(fileStorageMode, nativeDirectoryHandle, path);
+                      if (!valid()) return false;
+                      if (disk !== externalFileConflict.diskMarkdown) {
+                        markExternalFileConflict(path, disk);
+                        return false;
+                      }
+                      loadCurrentFileFromDisk(path, disk);
+                      return true;
+                    }}
+                  />
+                </BottomFlashbar>
+              ) : proposal ? (
+                <BottomFlashbar className="bg-background" testId="edit-review">
+                  <ReviewChanges
+                    before={currentMarkdown}
+                    after={proposal.markdown}
+                    untitled={!proposal.path}
+                    outdated={proposal.fingerprint !== currentFingerprint}
+                    reject={() => setProposal(null)}
+                    accept={async () => {
+                      const valid = () =>
+                        pendingProposal.current === proposal &&
+                        documentEpoch.current === proposal.epoch &&
+                        currentFingerprintRef.current === proposal.fingerprint &&
+                        currentFilePathRef.current === proposal.path &&
+                        !externalFileConflictRef.current;
+                      if (!valid()) return false;
+                      const parsed = parseDocumentContent(proposal.markdown, documentFormat);
+                      if (proposal.path) {
+                        const path = proposal.path;
+                        const folder =
+                          fileStorageMode === "native-folder" ? nativeDirectoryHandle : null;
+                        if (fileStorageMode === "native-folder" && !folder) return false;
+                        if (!(await backupForReview({ path, folder }, currentMarkdown)))
+                          return "cancelled";
+                        const disk = await readFile(fileStorageMode, nativeDirectoryHandle, path);
+                        if (!valid()) return false;
+                        if (disk !== (lastSavedMarkdownRef.current ?? currentMarkdown)) {
+                          markExternalFileConflict(path, disk);
+                          return false;
+                        }
+                      } else if (hasUnsavedChanges) park();
+                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
+                      setProposal(null);
+                      return true;
+                    }}
+                  />
+                </BottomFlashbar>
+              ) : externalFileConflict ? (
                 <BottomFlashbar
                   className="border-amber-500/30 bg-background/92 text-foreground"
                   testId="disk-conflict-banner"

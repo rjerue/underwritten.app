@@ -9,7 +9,7 @@ export type TableNavigationApi = {
 };
 
 type TableEditorProps = {
-  initialData?: string[][];
+  data: string[][];
   onChange: (data: string[][]) => void;
   onDelete: () => void;
   onExitAfterEnd?: () => void;
@@ -25,7 +25,7 @@ function resizeTextarea(element: HTMLTextAreaElement) {
 }
 
 export function TableEditor({
-  initialData,
+  data,
   onChange,
   onDelete,
   onExitAfterEnd,
@@ -34,11 +34,6 @@ export function TableEditor({
   onRegisterNavigation,
   readOnly = false,
 }: TableEditorProps) {
-  const fallbackData = [
-    ["Header 1", "Header 2", "Header 3"],
-    ["", "", ""],
-  ];
-  const [data, setData] = useState<string[][]>(initialData ?? fallbackData);
   const cellRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
   const focusRequestVersionRef = useRef(0);
   const transientEntryDirectionRef = useRef<"left" | "right" | null>(null);
@@ -54,10 +49,6 @@ export function TableEditor({
     cellRefs.current.set(key, element);
     resizeTextarea(element);
   }, []);
-
-  useEffect(() => {
-    setData(initialData ?? fallbackData);
-  }, [initialData]);
 
   useEffect(() => {
     cellRefs.current.forEach((element) => {
@@ -151,7 +142,7 @@ export function TableEditor({
           ? currentRow.map((cell, colIndex) => (colIndex === col ? value : cell))
           : currentRow,
       );
-      setData(nextData);
+
       onChange(nextData);
     },
     [data, onChange],
@@ -160,7 +151,7 @@ export function TableEditor({
   const addRow = useCallback(() => {
     const nextRow = Array.from({ length: data[0]?.length || 3 }, () => "");
     const nextData = [...data, nextRow];
-    setData(nextData);
+
     onChange(nextData);
   }, [data, onChange]);
 
@@ -169,7 +160,7 @@ export function TableEditor({
       ...row,
       rowIndex === 0 ? `Header ${row.length + 1}` : "",
     ]);
-    setData(nextData);
+
     onChange(nextData);
   }, [data, onChange]);
 
@@ -178,7 +169,7 @@ export function TableEditor({
       if (data.length <= 2) return;
 
       const nextData = data.filter((_, rowIndex) => rowIndex !== index);
-      setData(nextData);
+
       onChange(nextData);
     },
     [data, onChange],
@@ -189,7 +180,7 @@ export function TableEditor({
       if ((data[0]?.length ?? 0) <= 1) return;
 
       const nextData = data.map((row) => row.filter((_, colIndex) => colIndex !== index));
-      setData(nextData);
+
       onChange(nextData);
     },
     [data, onChange],
