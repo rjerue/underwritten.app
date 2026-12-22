@@ -150,23 +150,17 @@ export function AboutPage() {
           <p className="text-sm leading-6 text-muted-foreground">
             In Settings → File Storage, select Native Folder and choose your notes folder. Open the
             same folder in your agent harness so it can read and edit the Markdown files directly.
-            Save your changes before handing a file over. No bridge or CLI is required.
+            Save your changes before handing a file over.
           </p>
           <p className="text-sm leading-6 text-muted-foreground">
-            For saved browser files, enable WebMCP in Settings → Agent Bridge on supported browsers.
-            It gives agents access to saved files in Origin Storage, not native folders or unsaved
+            For saved browser files, enable WebMCP in Settings → WebMCP on supported browsers. It
+            gives agents access to saved files in Origin Storage, not native folders or unsaved
             edits. Access ends on reload.
           </p>
           <p className="text-sm leading-6 text-muted-foreground">
             Turn on Review external edits in Local history to compare changes to the open file
             before replacing your draft. Rejecting a change does not undo a write already made on
             disk.
-          </p>
-          <p className="text-sm leading-6 text-muted-foreground">
-            For terminal access to the live editor, install the optional CLI with{" "}
-            <code>npm install -g underwritten</code>. Enable the CLI bridge in Settings → Agent
-            Bridge, keep this tab open, and run <code>underwritten workspace status</code> in a
-            terminal.
           </p>
         </div>
       </section>

@@ -1,10 +1,9 @@
-import { CircleHelp, ChevronDown, Settings2, X } from "lucide-react";
+import { ChevronDown, Settings2, X } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { FileStorageMode } from "../lib/file-system";
 import { cn } from "../lib/utils";
-import type { BridgePanelState } from "../bridge/bridge-client";
 import type { SidebarSide } from "./file-sidebar";
 import { Button } from "./ui/button";
 
@@ -35,16 +34,13 @@ type SettingsDialogProps = {
     error: boolean;
     toggle: (enabled: boolean) => void;
   };
-  bridgePanel: BridgePanelState;
   fontPresets: FontPreset[];
   hasSavedFile: boolean;
   layoutSettings: LayoutSettings;
-  bridgeEnabled: boolean;
   nativeFolderName: string | null;
   nativeFolderSupported: boolean;
   onAutosaveEnabledChange: (enabled: boolean) => void;
   onLayoutSettingsChange: (settings: LayoutSettings) => void;
-  onBridgeEnabledChange: (enabled: boolean) => void;
   onOpenChange: (open: boolean) => void;
   onRequestNativeFolder: () => void;
   onPageWidthModeChange: (mode: PageWidthMode) => void;
@@ -58,7 +54,7 @@ type SettingsDialogProps = {
   storageMode: FileStorageMode;
 };
 
-type SettingsSectionKey = "appearance" | "bridge" | "layout" | "storage";
+type SettingsSectionKey = "appearance" | "webmcp" | "layout" | "storage";
 
 type CollapsibleSectionProps = {
   children: ReactNode;
@@ -114,39 +110,6 @@ function getPrimaryFontName(fontFamily: string) {
     .replace(/^["']|["']$/g, "");
 }
 
-type BridgeStatCardProps = {
-  label: string;
-  tooltip: string;
-  value: string | number;
-};
-
-function BridgeStatCard({ label, tooltip, value }: BridgeStatCardProps) {
-  return (
-    <div className="group relative rounded-2xl bg-muted/35 px-3 py-3">
-      <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-        <span>{label}</span>
-        <span
-          aria-label={`${label} help`}
-          className="inline-flex rounded-full text-muted-foreground/80 outline-none transition-colors group-hover:text-foreground group-focus-within:text-foreground"
-          tabIndex={0}
-        >
-          <CircleHelp className="h-3.5 w-3.5" />
-        </span>
-      </div>
-      <div
-        className={cn(
-          "pointer-events-none absolute left-3 top-2 z-10 max-w-64 -translate-y-full rounded-md border border-border bg-popover px-2.5 py-2 text-[11px] normal-case tracking-normal text-popover-foreground opacity-0 shadow-lg transition-opacity",
-          "group-hover:opacity-100 group-focus-within:opacity-100",
-        )}
-        role="tooltip"
-      >
-        {tooltip}
-      </div>
-      <div className="mt-1 break-all text-sm text-foreground">{value}</div>
-    </div>
-  );
-}
-
 function getChoiceButtonClass(selected: boolean) {
   return cn(
     "rounded-2xl border px-4 py-3 text-left transition-colors",
@@ -159,8 +122,6 @@ function getChoiceButtonClass(selected: boolean) {
 export function SettingsDialog({
   autosaveEnabled,
   webMCP,
-  bridgePanel,
-  bridgeEnabled,
   fontPresets,
   hasSavedFile,
   layoutSettings,
@@ -168,7 +129,6 @@ export function SettingsDialog({
   nativeFolderSupported,
   onAutosaveEnabledChange,
   onLayoutSettingsChange,
-  onBridgeEnabledChange,
   onOpenChange,
   onRequestNativeFolder,
   onPageWidthModeChange,
@@ -183,7 +143,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
     appearance: true,
-    bridge: false,
+    webmcp: false,
     layout: false,
     storage: false,
   });
@@ -208,7 +168,7 @@ export function SettingsDialog({
 
     setOpenSections({
       appearance: true,
-      bridge: false,
+      webmcp: false,
       layout: false,
       storage: false,
     });
@@ -373,16 +333,16 @@ export function SettingsDialog({
             </CollapsibleSection>
 
             <CollapsibleSection
-              description="Give agents access through WebMCP or the optional CLI."
+              description="Let browser agents work with saved files in Origin Storage."
               onToggle={() =>
                 setOpenSections((previous) => ({
                   ...previous,
-                  bridge: !previous.bridge,
+                  webmcp: !previous.webmcp,
                 }))
               }
-              open={openSections.bridge}
-              testId="settings-section-bridge"
-              title="Agent Bridge"
+              open={openSections.webmcp}
+              testId="settings-section-webmcp"
+              title="WebMCP"
             >
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
@@ -408,79 +368,6 @@ export function SettingsDialog({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
-                  <div>
-                    <div className="text-sm font-medium text-foreground">Enable CLI bridge</div>
-                    <div className="mt-1 text-sm text-muted-foreground">
-                      Off by default. When enabled, Underwritten looks for its local bridge on this
-                      device. Your browser may show a permission prompt before allowing that
-                      connection.
-                    </div>
-                  </div>
-
-                  <button
-                    aria-checked={bridgeEnabled}
-                    className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-                      bridgeEnabled ? "border-foreground bg-foreground" : "border-border bg-muted"
-                    }`}
-                    data-testid="bridge-enabled-toggle"
-                    onClick={() => onBridgeEnabledChange(!bridgeEnabled)}
-                    role="switch"
-                    type="button"
-                  >
-                    <span className="sr-only">Toggle CLI bridge</span>
-                    <span
-                      className={`inline-block h-5 w-5 rounded-full bg-background transition-transform ${
-                        bridgeEnabled ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-medium text-foreground">Status</div>
-                      <div className="mt-1 text-sm text-muted-foreground">
-                        {bridgePanel.statusLabel}
-                      </div>
-                    </div>
-
-                    <div
-                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                        bridgePanel.state === "connected"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : bridgePanel.state === "disabled"
-                            ? "bg-slate-200 text-slate-700"
-                            : bridgePanel.state === "reachable"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {bridgePanel.state}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <BridgeStatCard
-                      label="Session ID"
-                      tooltip="The browser session identifier Underwritten uses when pairing this tab with a local bridge."
-                      value={bridgePanel.currentSessionId}
-                    />
-                    <BridgeStatCard
-                      label="Bridge Port"
-                      tooltip="The localhost port for the shared Underwritten bridge this tab is currently using."
-                      value={bridgePanel.primaryPort ?? "Not connected"}
-                    />
-                  </div>
-
-                  {bridgePanel.errorMessage ? (
-                    <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-3 text-sm text-red-700">
-                      {bridgePanel.errorMessage}
-                    </div>
-                  ) : null}
-                </div>
-
                 <p className="text-sm leading-6 text-muted-foreground">
                   Setup details live on the{" "}
                   <Link className="underline underline-offset-4 hover:text-foreground" to="/about">

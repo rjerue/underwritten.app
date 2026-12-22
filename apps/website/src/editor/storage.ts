@@ -3,7 +3,6 @@ import {
   appearanceStorageKey,
   blankDocumentValue,
   defaultAutosaveEnabled,
-  defaultBridgeEnabled,
   defaultPageWidthMode,
   defaultShowLineNumbers,
   defaultSidebarCollapsed,
@@ -144,8 +143,6 @@ function isWorkspaceSettings(value: unknown): value is WorkspaceSettings {
       typeof settings.autosaveEnabled === "undefined") &&
     (settings.currentFileName === null || typeof settings.currentFileName === "string") &&
     (settings.lastSavedFingerprint === null || typeof settings.lastSavedFingerprint === "string") &&
-    (typeof settings.bridgeEnabled === "boolean" ||
-      typeof settings.bridgeEnabled === "undefined") &&
     (settings.pageWidthMode === "fill" ||
       settings.pageWidthMode === "responsive" ||
       typeof settings.pageWidthMode === "undefined") &&
@@ -174,7 +171,6 @@ export function loadWorkspaceSettings(): WorkspaceSettings | null {
         typeof parsedWorkspace.autosaveEnabled === "boolean"
           ? parsedWorkspace.autosaveEnabled
           : defaultAutosaveEnabled,
-      bridgeEnabled: parsedWorkspace.bridgeEnabled ?? defaultBridgeEnabled,
       pageWidthMode:
         parsedWorkspace.pageWidthMode === "fill" || parsedWorkspace.pageWidthMode === "responsive"
           ? parsedWorkspace.pageWidthMode

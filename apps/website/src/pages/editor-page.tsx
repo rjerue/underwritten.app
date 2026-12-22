@@ -10,13 +10,6 @@ import {
 import { flushSync } from "react-dom";
 import { strToU8, zipSync } from "fflate";
 import {
-  applyMarkdownTextEdits,
-  buildMarkdownOutline,
-  type BridgeSessionState,
-  type MarkdownEdit,
-  type UnderwrittenBridgeAction,
-} from "underwritten-bridge-contract";
-import {
   createEditor,
   type Descendant,
   Editor,
@@ -64,7 +57,6 @@ import {
   blankDocumentValue,
   defaultAppearance,
   defaultAutosaveEnabled,
-  defaultBridgeEnabled,
   defaultPageWidthMode,
   defaultShowLineNumbers,
   defaultSidebarCollapsed,
@@ -96,7 +88,6 @@ import {
   parseDocumentContent,
   replacePathPrefix,
   sanitizeFilePath,
-  sanitizeFolderPath,
   serializeMarkdown,
   serializeMarkdownFragment,
   suggestFileName,
@@ -135,7 +126,6 @@ import {
 } from "../lib/file-system";
 import { cn } from "../lib/utils";
 import { useWebMCP } from "../lib/webmcp";
-import { useUnderwrittenBridge } from "../bridge/bridge-client";
 
 function triggerBlobDownload(blob: Blob, fileName: string) {
   const objectUrl = window.URL.createObjectURL(blob);
@@ -188,43 +178,6 @@ function isMissingPathError(error: unknown) {
   }
 
   return false;
-}
-
-async function collectWorkspacePaths(
-  mode: FileStorageMode,
-  nativeDirectoryHandle: FileSystemDirectoryHandle | null,
-  path = "",
-  recursive = false,
-  includeDirectories = false,
-): Promise<string[]> {
-  const entries = await listDirectory(mode, nativeDirectoryHandle, path);
-  const paths: string[] = [];
-
-  for (const entry of entries) {
-    if (entry.kind === "directory") {
-      if (includeDirectories) {
-        paths.push(entry.path);
-      }
-
-      if (recursive) {
-        paths.push(
-          ...(await collectWorkspacePaths(
-            mode,
-            nativeDirectoryHandle,
-            entry.path,
-            recursive,
-            includeDirectories,
-          )),
-        );
-      }
-
-      continue;
-    }
-
-    paths.push(entry.path);
-  }
-
-  return paths.sort((left, right) => left.localeCompare(right));
 }
 
 function focusEditorAtCurrentSelection(editor: Editor) {
@@ -436,11 +389,6 @@ type ExternalFileConflict = {
   diskFingerprint: string;
   diskMarkdown: string;
   filePath: string;
-};
-
-type BridgeFlashbar = {
-  action: "apply_markdown_edits" | "replace_current_document";
-  detectedAt: number;
 };
 
 function BottomFlashbar({
@@ -982,9 +930,6 @@ export function EditorPage() {
     }
   });
   const [webEnabled, setWebEnabled] = useState(false);
-  const [bridgeEnabled, setBridgeEnabled] = useState(
-    initialWorkspace?.bridgeEnabled ?? defaultBridgeEnabled,
-  );
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(
     initialWorkspace?.currentFileName ?? null,
   );
@@ -1007,7 +952,6 @@ export function EditorPage() {
   const [externalFileConflict, setExternalFileConflict] = useState<ExternalFileConflict | null>(
     null,
   );
-  const [bridgeFlashbar, setBridgeFlashbar] = useState<BridgeFlashbar | null>(null);
   const [lastSavedMarkdown, setLastSavedMarkdown] = useState<string | null>(null);
   const [nativeDirectoryHandle, setNativeDirectoryHandle] =
     useState<FileSystemDirectoryHandle | null>(null);
@@ -1301,22 +1245,6 @@ export function EditorPage() {
   useEffect(() => {
     externalFileConflictRef.current = externalFileConflict;
   }, [externalFileConflict]);
-
-  useEffect(() => {
-    if (!bridgeFlashbar) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      setBridgeFlashbar((previous) =>
-        previous?.detectedAt === bridgeFlashbar.detectedAt ? null : previous,
-      );
-    }, 120000);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [bridgeFlashbar]);
 
   useEffect(() => {
     setShowTableSelector(false);
@@ -2340,294 +2268,6 @@ export function EditorPage() {
     [loadDirectoryEntries],
   );
 
-  const createBridgeDocumentSnapshot = useCallback(
-    (markdown: string, includeOutline = false) => {
-      const fingerprint = buildDocumentFingerprint(title, markdown);
-      const dirty = fingerprint !== (lastSavedFingerprint ?? blankDocumentFingerprint);
-
-      return {
-        dirty,
-        filePath: currentFilePath,
-        markdown,
-        outline: includeOutline ? buildMarkdownOutline(markdown) : undefined,
-        storageMode: fileStorageMode,
-        title,
-      };
-    },
-    [blankDocumentFingerprint, currentFilePath, fileStorageMode, lastSavedFingerprint, title],
-  );
-
-  const openWorkspaceFileFromBridge = useCallback(
-    async (filePath: string, discardUnsavedChanges = false) => {
-      if (filePath === currentFilePath) {
-        return createBridgeDocumentSnapshot(currentMarkdown);
-      }
-
-      if (hasUnsavedChanges && !discardUnsavedChanges) {
-        throw new Error(
-          "The current document has unsaved changes. Set discardUnsavedChanges to true to continue.",
-        );
-      }
-
-      if (buffers.some((item) => item?.path === filePath && item.dirty))
-        throw new Error("File has unsaved changes in another tab.");
-      const markdown = await readFile(fileStorageMode, nativeDirectoryHandle, filePath);
-      setBuffers((items) => items.filter((item) => item?.path !== filePath));
-      loadCurrentFileFromDisk(filePath, markdown);
-      const nextTitle = titleFromFileName(filePath);
-
-      return {
-        dirty: false,
-        filePath,
-        markdown,
-        storageMode: fileStorageMode,
-        title: nextTitle,
-      };
-    },
-    [
-      buffers,
-      createBridgeDocumentSnapshot,
-      currentFilePath,
-      currentMarkdown,
-      fileStorageMode,
-      hasUnsavedChanges,
-      loadCurrentFileFromDisk,
-      nativeDirectoryHandle,
-    ],
-  );
-
-  const createWorkspaceFileFromBridge = useCallback(
-    async (path: string, content = "", openAfterCreate = false) => {
-      const sanitizedPath = sanitizeFilePath(path);
-      if (!sanitizedPath) {
-        throw new Error("A valid file path is required.");
-      }
-
-      if (openAfterCreate && hasUnsavedChanges && currentFilePath !== sanitizedPath) {
-        throw new Error(
-          "The current document has unsaved changes. Save or discard them before opening a new file.",
-        );
-      }
-
-      if (buffers.some((item) => item?.path === sanitizedPath))
-        throw new Error("File is open in another tab.");
-      await writeFile(fileStorageMode, nativeDirectoryHandle, sanitizedPath, content);
-      await expandWorkspacePath(sanitizedPath);
-      setSelectedTreePath(sanitizedPath);
-      setSelectedTreeKind("file");
-      setFileError(null);
-
-      if (!openAfterCreate) {
-        return { path: sanitizedPath };
-      }
-
-      loadCurrentFileFromDisk(sanitizedPath, content);
-      const nextTitle = titleFromFileName(sanitizedPath);
-
-      return {
-        dirty: false,
-        filePath: sanitizedPath,
-        markdown: content,
-        storageMode: fileStorageMode,
-        title: nextTitle,
-      };
-    },
-    [
-      buffers,
-      currentFilePath,
-      expandWorkspacePath,
-      fileStorageMode,
-      hasUnsavedChanges,
-      loadCurrentFileFromDisk,
-      nativeDirectoryHandle,
-    ],
-  );
-
-  const createWorkspaceFolderFromBridge = useCallback(
-    async (path: string) => {
-      const sanitizedPath = sanitizeFolderPath(path);
-      if (!sanitizedPath) {
-        throw new Error("A valid folder path is required.");
-      }
-
-      await createDirectory(fileStorageMode, nativeDirectoryHandle, sanitizedPath);
-      setExpandedDirectories((previous) => {
-        const ancestorPaths = sanitizedPath
-          .split("/")
-          .map((_, index, segments) => segments.slice(0, index + 1).join("/"));
-
-        return Array.from(new Set([...previous, ...ancestorPaths]));
-      });
-      setSelectedTreePath(sanitizedPath);
-      setSelectedTreeKind("directory");
-      setFileError(null);
-      await loadDirectoryEntries("");
-
-      const ancestorPaths = sanitizedPath
-        .split("/")
-        .slice(0, -1)
-        .map((_, index, segments) => segments.slice(0, index + 1).join("/"));
-
-      for (const directoryPath of ancestorPaths) {
-        await loadDirectoryEntries(directoryPath);
-      }
-
-      return { path: sanitizedPath };
-    },
-    [fileStorageMode, loadDirectoryEntries, nativeDirectoryHandle],
-  );
-
-  const moveWorkspacePathFromBridge = useCallback(
-    async (sourcePath: string, destinationPath: string) => {
-      const normalizedDestinationPath = sourcePath.endsWith(".md")
-        ? sanitizeFilePath(destinationPath)
-        : sanitizeFolderPath(destinationPath);
-      if (!normalizedDestinationPath) {
-        throw new Error("A valid destination path is required.");
-      }
-
-      await movePath(fileStorageMode, nativeDirectoryHandle, sourcePath, normalizedDestinationPath);
-      remapTabs(sourcePath, normalizedDestinationPath);
-
-      const remappedCurrentFilePath = replacePathPrefix(
-        currentFilePath,
-        sourcePath,
-        normalizedDestinationPath,
-      );
-      const remappedSelectedPath = replacePathPrefix(
-        selectedTreePath,
-        sourcePath,
-        normalizedDestinationPath,
-      );
-      const remappedExpandedDirectories = expandedDirectories.map((path) =>
-        replacePathPrefix(path, sourcePath, normalizedDestinationPath),
-      );
-
-      setCurrentFilePath(remappedCurrentFilePath);
-      setSelectedTreePath(remappedSelectedPath);
-      setSelectedTreeKind((previous) => (remappedSelectedPath ? previous : null));
-      setExpandedDirectories(
-        Array.from(new Set(remappedExpandedDirectories.filter(Boolean) as string[])),
-      );
-      clearExternalFileConflict();
-      setFileError(null);
-
-      const refreshPaths = Array.from(
-        new Set([
-          dirname(sourcePath),
-          dirname(normalizedDestinationPath),
-          ...remappedExpandedDirectories,
-        ]),
-      ).filter((path): path is string => Boolean(path));
-
-      await refreshExplorerTree(refreshPaths);
-
-      return {
-        destinationPath: normalizedDestinationPath,
-        sourcePath,
-      };
-    },
-    [
-      currentFilePath,
-      clearExternalFileConflict,
-      expandedDirectories,
-      fileStorageMode,
-      nativeDirectoryHandle,
-      refreshExplorerTree,
-      selectedTreePath,
-    ],
-  );
-
-  const deleteWorkspacePathFromBridge = useCallback(
-    async (path: string, force = false) => {
-      const affectsCurrentFile =
-        currentFilePath === path || (!!currentFilePath && currentFilePath.startsWith(`${path}/`));
-
-      if (affectsCurrentFile && hasUnsavedChanges && !force) {
-        throw new Error(
-          "Deleting the active path would discard unsaved changes. Set force to true to continue.",
-        );
-      }
-
-      await deletePath(fileStorageMode, nativeDirectoryHandle, path);
-      remapTabs(path, null);
-
-      if (affectsCurrentFile) {
-        setCurrentFilePath(null);
-        setLastSavedFingerprint(null);
-        setLastSavedMarkdown(null);
-        clearExternalFileConflict();
-      }
-
-      setSelectedTreePath((previous) =>
-        previous === path || previous?.startsWith(`${path}/`) ? null : previous,
-      );
-      setSelectedTreeKind((previous) =>
-        previous && (selectedTreePath === path || selectedTreePath?.startsWith(`${path}/`))
-          ? null
-          : previous,
-      );
-      setExpandedDirectories((previous) =>
-        previous.filter(
-          (directoryPath) => directoryPath !== path && !directoryPath.startsWith(`${path}/`),
-        ),
-      );
-      setFileError(null);
-
-      await refreshExplorerTree(
-        expandedDirectories.filter(
-          (directoryPath) => directoryPath !== path && !directoryPath.startsWith(`${path}/`),
-        ),
-      );
-
-      return { path };
-    },
-    [
-      currentFilePath,
-      clearExternalFileConflict,
-      expandedDirectories,
-      fileStorageMode,
-      hasUnsavedChanges,
-      nativeDirectoryHandle,
-      refreshExplorerTree,
-      selectedTreePath,
-    ],
-  );
-
-  const saveDocumentFromBridge = useCallback(
-    async (path?: string) => {
-      if (typeof path === "string") {
-        const sanitizedPath = sanitizeFilePath(path);
-        if (!sanitizedPath) {
-          throw new Error("A valid file path is required.");
-        }
-
-        const saved = await writeCurrentFileToPath(sanitizedPath);
-        if (!saved) {
-          throw new Error("Unable to save the current document.");
-        }
-
-        return {
-          path: sanitizedPath,
-        };
-      }
-
-      if (!currentFilePath) {
-        throw new Error("The current document has no file path. Provide path to save it.");
-      }
-
-      const saved = await writeCurrentFileToPath(currentFilePath);
-      if (!saved) {
-        throw new Error("Unable to save the current document.");
-      }
-
-      return {
-        path: currentFilePath,
-      };
-    },
-    [currentFilePath, writeCurrentFileToPath],
-  );
-
   useEffect(() => {
     if (!currentFilePath) {
       clearExternalFileConflict();
@@ -2721,195 +2361,6 @@ export function EditorPage() {
     reviewEdits,
   ]);
 
-  const [proposal, setProposal] = useState<{
-    markdown: string;
-    epoch: number;
-    path: string | null;
-    fingerprint: string;
-  } | null>(null);
-  const pendingProposal = useRef(proposal);
-  useLayoutEffect(() => {
-    pendingProposal.current = proposal;
-    if (
-      proposal &&
-      (!reviewEdits ||
-        proposal.epoch !== documentEpoch.current ||
-        proposal.path !== currentFilePath ||
-        externalFileConflict)
-    ) {
-      setProposal(null);
-    }
-  });
-
-  const replaceCurrentDocumentFromBridge = useCallback(
-    async (markdown: string, action: BridgeFlashbar["action"] = "replace_current_document") => {
-      if (reviewEdits) {
-        if (pendingProposal.current || externalFileConflictRef.current) {
-          throw new Error("Finish the pending edit review first.");
-        }
-        setProposal({
-          markdown,
-          epoch: documentEpoch.current,
-          path: currentFilePath,
-          fingerprint: currentFingerprint,
-        });
-        throw new Error(
-          "Submitted for review. Not applied or saved; check the document after approval.",
-        );
-      }
-      const parsedDocument = parseDocumentContent(markdown, documentFormat);
-
-      replaceEditorDocument(
-        title,
-        parsedDocument.value,
-        parsedDocument.tables,
-        parsedDocument.codeBlocks,
-      );
-      setFileError(null);
-      setBridgeFlashbar({
-        action,
-        detectedAt: Date.now(),
-      });
-
-      return createBridgeDocumentSnapshot(markdown);
-    },
-    [
-      createBridgeDocumentSnapshot,
-      currentFilePath,
-      currentFingerprint,
-      documentFormat,
-      replaceEditorDocument,
-      reviewEdits,
-      title,
-    ],
-  );
-
-  const applyMarkdownEditsFromBridge = useCallback(
-    async (edits: MarkdownEdit[]) => {
-      const nextMarkdown = applyMarkdownTextEdits(currentMarkdown, edits);
-      return await replaceCurrentDocumentFromBridge(nextMarkdown, "apply_markdown_edits");
-    },
-    [currentMarkdown, replaceCurrentDocumentFromBridge],
-  );
-
-  const handleBridgeAction = useCallback(
-    async (action: UnderwrittenBridgeAction) => {
-      switch (action.type) {
-        case "get_workspace_status":
-          return {
-            activeFilePath: currentFilePath,
-            hasNativeFolderSelected: nativeDirectoryHandle !== null,
-            hasUnsavedChanges,
-            storageMode: fileStorageMode,
-          };
-
-        case "list_files":
-          return {
-            paths: await collectWorkspacePaths(
-              fileStorageMode,
-              nativeDirectoryHandle,
-              action.path ?? "",
-              action.recursive ?? false,
-              action.includeDirectories ?? false,
-            ),
-          };
-
-        case "read_file":
-          return {
-            content: await readFile(fileStorageMode, nativeDirectoryHandle, action.path),
-            path: action.path,
-          };
-
-        case "open_file":
-          return await openWorkspaceFileFromBridge(action.path, action.discardUnsavedChanges);
-
-        case "create_file":
-          return await createWorkspaceFileFromBridge(
-            action.path,
-            action.content ?? "",
-            action.openAfterCreate ?? false,
-          );
-
-        case "create_folder":
-          return await createWorkspaceFolderFromBridge(action.path);
-
-        case "move_path":
-          return await moveWorkspacePathFromBridge(action.sourcePath, action.destinationPath);
-
-        case "delete_path":
-          return await deleteWorkspacePathFromBridge(action.path, action.force);
-
-        case "save_document":
-          if (pendingProposal.current) throw new Error("Finish the pending edit review first.");
-          return await saveDocumentFromBridge(action.path);
-
-        case "get_current_document":
-          return createBridgeDocumentSnapshot(currentMarkdown, action.includeOutline ?? false);
-
-        case "replace_current_document":
-          return await replaceCurrentDocumentFromBridge(action.markdown);
-
-        case "apply_markdown_edits":
-          return await applyMarkdownEditsFromBridge(action.edits);
-      }
-    },
-    [
-      applyMarkdownEditsFromBridge,
-      createBridgeDocumentSnapshot,
-      createWorkspaceFileFromBridge,
-      createWorkspaceFolderFromBridge,
-      currentFilePath,
-      currentMarkdown,
-      deleteWorkspacePathFromBridge,
-      fileStorageMode,
-      hasUnsavedChanges,
-      moveWorkspacePathFromBridge,
-      nativeDirectoryHandle,
-      openWorkspaceFileFromBridge,
-      replaceCurrentDocumentFromBridge,
-      saveDocumentFromBridge,
-    ],
-  );
-
-  const bridgeSessionState = useCallback(
-    ({
-      lastFocusAt,
-      lastHeartbeatAt,
-      sessionId,
-    }: {
-      lastFocusAt: number | null;
-      lastHeartbeatAt: number;
-      sessionId: string;
-    }): BridgeSessionState => ({
-      activeFilePath: currentFilePath,
-      appCapabilities: {
-        supportsDirectoryAccess: nativeFolderSupported,
-      },
-      dirty: hasUnsavedChanges,
-      lastFocusAt,
-      lastHeartbeatAt,
-      markdown: currentMarkdown,
-      nativeFolderSelected: nativeDirectoryHandle !== null,
-      pageUrl: window.location.href,
-      revision: currentFingerprint,
-      sessionId,
-      storageMode: fileStorageMode,
-      title,
-      visibilityState: document.visibilityState === "visible" ? "visible" : "hidden",
-      windowLabel: window.name || null,
-    }),
-    [
-      currentFilePath,
-      currentFingerprint,
-      currentMarkdown,
-      fileStorageMode,
-      hasUnsavedChanges,
-      nativeDirectoryHandle,
-      nativeFolderSupported,
-      title,
-    ],
-  );
-
   const webMCP = useWebMCP(webEnabled && fileStorageMode === "origin-private", {
     blocked: (path) =>
       buffers.some((b) => b?.path === path && b.dirty) ||
@@ -2922,12 +2373,6 @@ export function EditorPage() {
       await expandWorkspacePath(path);
     },
   });
-  const { panel: bridgePanel } = useUnderwrittenBridge({
-    applyAction: handleBridgeAction,
-    enabled: bridgeEnabled,
-    getSessionState: bridgeSessionState,
-  });
-
   const insertEmbeddedBlockAtSelection = useCallback(
     (placeholder: string) => {
       const embeddedNode = createParagraph(placeholder);
@@ -4157,7 +3602,6 @@ export function EditorPage() {
       autosaveEnabled,
       currentFileName: currentFilePath,
       lastSavedFingerprint,
-      bridgeEnabled,
       pageWidthMode,
       showLineNumbers,
       sidebarCollapsed,
@@ -4169,7 +3613,6 @@ export function EditorPage() {
     currentFilePath,
     fileStorageMode,
     lastSavedFingerprint,
-    bridgeEnabled,
     pageWidthMode,
     showLineNumbers,
     sidebarCollapsed,
@@ -4622,43 +4065,6 @@ export function EditorPage() {
                     }}
                   />
                 </BottomFlashbar>
-              ) : proposal ? (
-                <BottomFlashbar className="bg-background" testId="edit-review">
-                  <ReviewChanges
-                    before={currentMarkdown}
-                    after={proposal.markdown}
-                    untitled={!proposal.path}
-                    outdated={proposal.fingerprint !== currentFingerprint}
-                    reject={() => setProposal(null)}
-                    accept={async () => {
-                      const valid = () =>
-                        pendingProposal.current === proposal &&
-                        documentEpoch.current === proposal.epoch &&
-                        currentFingerprintRef.current === proposal.fingerprint &&
-                        currentFilePathRef.current === proposal.path &&
-                        !externalFileConflictRef.current;
-                      if (!valid()) return false;
-                      const parsed = parseDocumentContent(proposal.markdown, documentFormat);
-                      if (proposal.path) {
-                        const path = proposal.path;
-                        const folder =
-                          fileStorageMode === "native-folder" ? nativeDirectoryHandle : null;
-                        if (fileStorageMode === "native-folder" && !folder) return false;
-                        if (!(await backupForReview({ path, folder }, currentMarkdown)))
-                          return "cancelled";
-                        const disk = await readFile(fileStorageMode, nativeDirectoryHandle, path);
-                        if (!valid()) return false;
-                        if (disk !== (lastSavedMarkdownRef.current ?? currentMarkdown)) {
-                          markExternalFileConflict(path, disk);
-                          return false;
-                        }
-                      } else if (hasUnsavedChanges) park();
-                      replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
-                      setProposal(null);
-                      return true;
-                    }}
-                  />
-                </BottomFlashbar>
               ) : externalFileConflict ? (
                 <BottomFlashbar
                   className="border-amber-500/30 bg-background/92 text-foreground"
@@ -4710,35 +4116,6 @@ export function EditorPage() {
                           : "Allow overwrite"}
                       </Button>
                     </div>
-                  </div>
-                </BottomFlashbar>
-              ) : bridgeFlashbar ? (
-                <BottomFlashbar
-                  className="border-emerald-500/25 bg-background/88 text-foreground"
-                  testId="bridge-update-flashbar"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold text-foreground">
-                        {bridgeFlashbar.action === "apply_markdown_edits"
-                          ? "Bridge edits applied."
-                          : "Document updated from the bridge."}
-                      </p>
-                      <p className="text-sm text-muted-foreground">
-                        {bridgeFlashbar.action === "apply_markdown_edits"
-                          ? "Your connected agent made targeted edits. Review them here when you’re ready."
-                          : "Your connected agent replaced the current document. Review the updated content when you’re ready."}
-                      </p>
-                    </div>
-                    <Button
-                      aria-label="Dismiss bridge update message"
-                      onClick={() => setBridgeFlashbar(null)}
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <X />
-                    </Button>
                   </div>
                 </BottomFlashbar>
               ) : null}
@@ -4881,11 +4258,9 @@ export function EditorPage() {
         <SettingsDialog
           autosaveEnabled={autosaveEnabled}
           webMCP={{ ...webMCP, enabled: webEnabled, toggle: setWebEnabled }}
-          bridgePanel={bridgePanel}
           fontPresets={fontPresets}
           hasSavedFile={currentFilePath !== null}
           layoutSettings={{ showLineNumbers }}
-          bridgeEnabled={bridgeEnabled}
           nativeFolderName={nativeDirectoryHandle?.name ?? null}
           nativeFolderSupported={nativeFolderSupported}
           open={showSettingsDialog}
@@ -4897,7 +4272,6 @@ export function EditorPage() {
           onLayoutSettingsChange={(settings) => {
             setShowLineNumbers(settings.showLineNumbers);
           }}
-          onBridgeEnabledChange={setBridgeEnabled}
           onOpenChange={setShowSettingsDialog}
           onPageWidthModeChange={setPageWidthMode}
           onRequestNativeFolder={() => {

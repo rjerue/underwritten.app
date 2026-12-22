@@ -8,7 +8,7 @@ In Origin Storage and Native Folder, use the search button or Ctrl/Cmd+Shift+P f
 
 **Local history** keeps automatic versions and manual checkpoints for saved paths in this browser, not inside the workspace. Compare, restore as a draft, or clear the file’s versions. History is limited to 25 entries per path and 150 overall, with a shared size cap. Renaming a file changes its history key. Clearing browser storage removes history, including versions of native files.
 
-Turn on **Review external edits** in Local history to compare incoming changes with the open draft. Live editor proposals wait for approval. Changes made directly to files (including WebMCP writes) already exist in storage: review protects the editor, not the underlying file. Save a separate copy to keep both versions.
+Turn on **Review external edits** in Local history to compare incoming changes with the open draft. Changes made directly to files (including WebMCP writes) already exist in storage: review protects the editor, not the underlying file. Save a separate copy to keep both versions.
 
 ## Co-write with a group
 
@@ -22,38 +22,17 @@ For offline collaboration, expand **Manual connection** on each device. Exchange
 
 ## Working with agents
 
-In **Settings → File Storage**, select **Native Folder** and choose your notes folder. Open that same folder in your agent harness and let it edit the Markdown files directly. Save any pending edits before handing a file over: the harness sees the files on disk, not unsaved text in your tab. No CLI or bridge is needed.
+In **Settings → File Storage**, select **Native Folder** and choose your notes folder. Open that same folder in your agent harness and let it edit the Markdown files directly. Save any pending edits before handing a file over: the harness sees the files on disk, not unsaved text in your tab.
 
-For saved files in **Origin Storage**, open **Settings → Agent Bridge → Enable WebMCP** in a supported browser. A browser agent can call `underwritten_list` (optional directory `path`), `underwritten_read` (`path`), and `underwritten_write` (`path`, `content`). Omit `expectedContent` to create a new file; to replace a file, send its exact previously read text as `expectedContent`. Resolve unsaved edits first. Enabling this grants access to all saved browser files, not native folders or unsaved text. Access ends when you turn it off, reload, or change storage mode. No CLI or local server is required.
-
-For access to the live editor from a terminal, install the optional [Underwritten CLI](apps/cli/README.md). Turn on **Settings → Agent Bridge → Enable CLI bridge**, leave the tab open, then run:
-
-```bash
-underwritten workspace status
-underwritten document get
-```
-
-The CLI starts the local bridge automatically. Leave the bridge off if your agent only needs files on disk.
+For saved files in **Origin Storage**, open **Settings → WebMCP → Enable WebMCP** in a supported browser. A browser agent can call `underwritten_list` (optional directory `path`), `underwritten_read` (`path`), and `underwritten_write` (`path`, `content`). Omit `expectedContent` to create a new file; to replace a file, send its exact previously read text as `expectedContent`. Resolve unsaved edits first. Enabling this grants access to all saved browser files, not native folders or unsaved text. Access ends when you turn it off, reload, or change storage mode.
 
 ## Apps
 
 - `apps/website`: the Underwritten web app and PWA
-- `apps/cli`: the `underwritten` CLI for agent and terminal use
-
-## Packages
-
-- `packages/underwritten-bridge`: shared localhost bridge runtime
-- `packages/underwritten-bridge-contract`: shared bridge protocol types and helpers
 
 ## Releasing
 
-Releases are currently handled manually by updating the version numbers in `package.json` files and pushing to `main`. CI will automatically detect new versions and publish them to npm via OIDC.
-
-To publish manually from your local machine (requires npm login):
-
-```bash
-vp run publish-packages
-```
+Pushing to `main` deploys the website to Cloudflare Workers after CI passes.
 
 ## Development
 

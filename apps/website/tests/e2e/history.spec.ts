@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startUnderwrittenBridge } from "underwritten-bridge";
 import { createDraft, gotoEditor, rawMode } from "./helpers";
 
 test.use({
@@ -185,7 +184,7 @@ test.describe("WebMCP review", () => {
     );
     await enableReview(page);
     await page.getByTestId("open-settings").click();
-    await page.getByTestId("settings-section-bridge").click();
+    await page.getByTestId("settings-section-webmcp").click();
     await page.getByTestId("webmcp-toggle").click();
     await page.keyboard.press("Escape");
     await page.waitForFunction(
@@ -221,50 +220,6 @@ test.describe("WebMCP review", () => {
     await expect(page.getByTestId("edit-review")).toBeVisible({ timeout: 2000 });
     await expect(rawMode(page)).toHaveValue("Original");
   });
-});
-test("live bridge proposals require approval and stale edits cannot replace typing", async ({
-  page,
-}) => {
-  const bridge = await startUnderwrittenBridge({ portRange: { start: 0, end: 0 } });
-  try {
-    await page.addInitScript(
-      (port) => localStorage.setItem("underwritten.bridgePorts", JSON.stringify([port])),
-      bridge.port,
-    );
-    await open(page, true);
-    await enableReview(page);
-    await page.getByTestId("open-settings").click();
-    await page.getByTestId("settings-section-bridge").click();
-    await page.getByTestId("bridge-enabled-toggle").click();
-    await expect(page.getByText("Connected to local bridge")).toBeVisible({ timeout: 15000 });
-    await page.keyboard.press("Escape");
-    await expect
-      .poll(() => bridge.service.callTool("get_workspace_status", {}).catch(() => null))
-      .toMatchObject({ activeFilePath: "note.txt" });
-    const propose = () =>
-      bridge.service.callTool("replace_current_document", { markdown: "Bridge proposal" });
-    await expect(propose()).rejects.toThrow(/review/i);
-    await expect(rawMode(page)).toHaveValue("Original");
-    await rawMode(page).fill("New typing");
-    const review = page.getByRole("button", { name: "Review changes" });
-    await review.click();
-    const accept = page.getByRole("button", { name: "Accept" });
-    await expect(accept).toBeDisabled();
-    await page.getByRole("button", { name: "Reject" }).click();
-    await expect(rawMode(page)).toHaveValue("New typing");
-    await expect(propose()).rejects.toThrow(/review/i);
-    await review.click();
-    await expect(page.getByTestId("version-diff")).toContainText("+ Bridge proposal");
-    await accept.click();
-    await expect(rawMode(page)).toHaveValue("Bridge proposal");
-    expect(await file(page, true)).toBe("Original");
-    await page.getByTestId("workspace-history").click();
-    await expect(page.getByRole("button", { name: /^Before review/ })).toBeVisible({
-      timeout: 800,
-    });
-  } finally {
-    await bridge.close();
-  }
 });
 test("same-name native folders and origin storage do not share checkpoints", async ({ page }) => {
   await open(page, true);

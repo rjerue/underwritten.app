@@ -280,15 +280,9 @@ export function ReviewChanges({
   before,
   after,
   accept,
-  reject,
   saveAs,
-  outdated,
-  untitled,
 }: {
-  untitled?: boolean;
-  reject?: () => void;
   saveAs?: () => void;
-  outdated?: boolean;
   before: string;
   after: string;
   accept: () => Promise<boolean | "cancelled">;
@@ -302,16 +296,10 @@ export function ReviewChanges({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
       <p>
-        {reject ? (
-          "Bridge proposal · Not applied or saved."
-        ) : (
-          <>
-            {rejected === after
-              ? "Draft kept. Use Save As for a separate copy."
-              : "External edit pending."}{" "}
-            Save and autosave paused.
-          </>
-        )}
+        {rejected === after
+          ? "Draft kept. Use Save As for a separate copy."
+          : "External edit pending."}{" "}
+        Save and autosave paused.
       </p>
       {saveAs && rejected === after && (
         <Button variant="outline" onClick={saveAs}>
@@ -334,25 +322,15 @@ export function ReviewChanges({
         className="m-auto max-h-[85dvh] w-[min(94vw,38rem)] space-y-4 overflow-auto rounded-xl border bg-background p-5 text-foreground shadow-xl backdrop:bg-black/40"
       >
         <h2 className="text-lg font-semibold">Current draft → External edit</h2>
-        {reject ? (
-          <p>
-            {outdated
-              ? "Your draft changed. Reject this proposal and ask for a fresh edit."
-              : "Bridge proposal, not yet written. Accept replaces your draft. Normal autosave settings apply."}
-          </p>
-        ) : (
-          <p>
-            Already written to storage. Accept opens the saved version. Reject keeps your draft
-            without changing storage.
-          </p>
-        )}
-        {!outdated && !untitled && (
-          <p>
-            {before.length > historyLimit
-              ? "Your draft is too large for local history. You’ll be asked to confirm before replacing it without a backup."
-              : "Accept backs up your current draft in local history first."}
-          </p>
-        )}
+        <p>
+          Already written to storage. Accept opens the saved version. Reject keeps your draft
+          without changing storage.
+        </p>
+        <p>
+          {before.length > historyLimit
+            ? "Your draft is too large for local history. You’ll be asked to confirm before replacing it without a backup."
+            : "Accept backs up your current draft in local history first."}
+        </p>
         {preview && <Diff {...preview} />}
         {(stale || error) && (
           <p role="alert">
@@ -369,13 +347,12 @@ export function ReviewChanges({
             onClick={() => {
               setRejected(after);
               dialog.current?.close();
-              reject?.();
             }}
           >
             Reject
           </Button>
           <Button
-            disabled={busy || stale || outdated}
+            disabled={busy || stale}
             onClick={async () => {
               setBusy(true);
               try {

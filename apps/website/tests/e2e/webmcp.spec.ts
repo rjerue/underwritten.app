@@ -38,7 +38,7 @@ test("WebMCP exposes only saved browser files with guarded writes and revocable 
       { name, args },
     );
   await page.getByTestId("open-settings").click();
-  await page.getByTestId("settings-section-bridge").click();
+  await page.getByTestId("settings-section-webmcp").click();
   const toggle = page.getByTestId("webmcp-toggle");
   await expect(toggle).toBeEnabled({ timeout: 2000 });
   await toggle.click();
@@ -73,7 +73,7 @@ test("WebMCP exposes only saved browser files with guarded writes and revocable 
   ).toHaveProperty("error");
   await expect(rawMode(page)).toHaveValue("Local draft");
   await page.getByTestId("open-settings").click();
-  if (!(await toggle.isVisible())) await page.getByTestId("settings-section-bridge").click();
+  if (!(await toggle.isVisible())) await page.getByTestId("settings-section-webmcp").click();
   await toggle.click();
   await expect.poll(tools).toEqual([]);
   await toggle.click();

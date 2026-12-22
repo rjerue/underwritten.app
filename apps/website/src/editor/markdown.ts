@@ -273,11 +273,6 @@ function sanitizePathSegments(input: string) {
   return segments.length > 0 ? segments : null;
 }
 
-export function sanitizeFolderPath(folderPath: string) {
-  const segments = sanitizePathSegments(folderPath);
-  return segments ? segments.join("/") : null;
-}
-
 export function sanitizeFilePath(filePath: string) {
   const segments = sanitizePathSegments(filePath);
   if (!segments) return null;

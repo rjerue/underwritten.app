@@ -288,7 +288,7 @@ test.describe("editor core flows", () => {
     await expect(page.getByText("[Docs](https://example.com)")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Working with agents" })).toBeVisible();
     await expect(page.getByText("Open the same folder")).toBeVisible();
-    await expect(page.getByText("underwritten workspace status")).toBeVisible();
+    await expect(page.getByText("For saved browser files, enable WebMCP")).toBeVisible();
     await expect(page.getByText("Problems? File an issue on GitHub")).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Problems? File an issue on GitHub" }),
@@ -412,7 +412,6 @@ test.describe("editor core flows", () => {
           autosaveEnabled: false,
           currentFileName: null,
           lastSavedFingerprint: null,
-          bridgeEnabled: false,
           pageWidthMode: "fill",
           showLineNumbers: false,
           sidebarCollapsed: false,
@@ -477,7 +476,6 @@ test.describe("editor core flows", () => {
           autosaveEnabled: false,
           currentFileName: null,
           lastSavedFingerprint: null,
-          bridgeEnabled: false,
           pageWidthMode: "responsive",
           showLineNumbers: true,
           sidebarCollapsed: false,
@@ -877,26 +875,6 @@ test.describe("editor core flows", () => {
         });
       })
       .toBe("Autosaved content");
-  });
-
-  test("CLI bridge can be turned on from settings and persists across reload", async ({ page }) => {
-    await gotoEditor(page, createDraft(["Bridge toggle"]));
-
-    await page.getByTestId("open-settings").click();
-    await page.getByTestId("settings-section-bridge").click();
-    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-    await expect(page.getByText("CLI bridge is turned off")).toBeVisible();
-
-    await page.getByTestId("bridge-enabled-toggle").click();
-    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute("aria-checked", "true");
-
-    await page.reload();
-    await page.getByTestId("open-settings").click();
-    await page.getByTestId("settings-section-bridge").click();
-    await expect(page.getByTestId("bridge-enabled-toggle")).toHaveAttribute("aria-checked", "true");
   });
 
   test("clean files auto-update when the on-disk version changes", async ({ page }) => {

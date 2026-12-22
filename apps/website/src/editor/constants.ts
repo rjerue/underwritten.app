@@ -16,7 +16,6 @@ export const defaultSidebarSide: SidebarSide = "left";
 export const defaultPageWidthMode: PageWidthMode = "responsive";
 export const defaultStorageMode: FileStorageMode = "origin-private";
 export const defaultAutosaveEnabled = false;
-export const defaultBridgeEnabled = false;
 export const defaultShowLineNumbers = false;
 export const autosaveDelayMs = 800;
 export const defaultAppearance: AppearanceSettings = {
@@ -98,7 +97,7 @@ export const initialValue: Descendant[] = [
     type: "paragraph",
     children: [
       {
-        text: "- Direct folder editing with agents and an optional CLI bridge",
+        text: "- Direct folder editing and optional WebMCP for saved browser files",
       },
     ],
   },

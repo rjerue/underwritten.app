@@ -50,7 +50,6 @@ export type WorkspaceSettings = {
   autosaveEnabled: boolean;
   currentFileName: string | null;
   lastSavedFingerprint: string | null;
-  bridgeEnabled: boolean;
   pageWidthMode: PageWidthMode;
   showLineNumbers: boolean;
   sidebarCollapsed: boolean;
