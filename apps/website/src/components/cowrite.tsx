@@ -1,4 +1,4 @@
-import { Users } from "lucide-react";
+import { Check, Link2, LogOut, Users } from "lucide-react";
 import { createPortal, flushSync } from "react-dom";
 import { LiveCursors, parseCursor, type PeerCursor } from "./live-cursors";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -16,6 +16,7 @@ type Props = {
   live: {
     editor: import("slate").Editor;
     start: (role: "host" | "guest", markdown: string) => void;
+    hostLost: () => void;
     receive: (markdown: string) => void;
   };
 };
@@ -407,7 +408,10 @@ function Session(
         ) {
           clearTimeout(waiting.current);
           setUrl(`${location.origin}/#join=${message.room}`);
-          setStatus("Waiting for writers… Keep this tab open.");
+          startLive("host", latest.current.markdown);
+          shared.current = latest.current.markdown.replace(/\r\n?/g, "\n");
+          roster();
+          focusWriting();
           return;
         }
         if (typeof id !== "string") return unavailable();
@@ -483,13 +487,22 @@ function Session(
         }
       }
       const active = () => links.current.get(id) === endpoint;
-      const end = () =>
+      const end = () => {
+        if (
+          active() &&
+          action === "guest" &&
+          endpoint.ready &&
+          target.current &&
+          matches(target.current, latest.current)
+        )
+          latest.current.live.hostLost();
         drop(
           endpoint,
           auto && !endpoint.ready
             ? "Direct connection failed. Try another network."
             : "Disconnected",
         );
+      };
       connection.onconnectionstatechange = () => {
         if (["failed", "disconnected", "closed"].includes(connection.connectionState)) end();
       };
@@ -732,19 +745,42 @@ function Session(
       )}
     </>
   );
+  const [copied, setCopied] = useState(false);
+  useLayoutEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  function focusWriting() {
+    document
+      .querySelector<HTMLElement>('[data-slate-editor="true"], [data-testid="raw-mode-content"]')
+      ?.focus({ preventScroll: true });
+  }
+  async function copyInvite() {
+    const active = socket.current;
+    try {
+      await navigator.clipboard.writeText(url);
+      if (socket.current === active) setCopied(true);
+    } catch {
+      if (socket.current === active) window.prompt("Copy this private link:", url);
+    }
+  }
   const shareLink = url && (
-    <div className="flex items-center gap-2">
-      <input
-        aria-label="Share link"
-        className={`${field} min-w-0 ${connected ? "max-w-32" : ""}`}
-        readOnly
-        value={url}
-        onFocus={(event) => event.target.select()}
-      />
-      <Button size="sm" variant="outline" onClick={() => void copy(url)}>
-        Copy link
-      </Button>
-    </div>
+    <Button
+      aria-label="Copy link"
+      title={copied ? "Link copied" : "Copy link"}
+      size="icon-sm"
+      variant="ghost"
+      onClick={() => {
+        void copyInvite();
+        focusWriting();
+      }}
+    >
+      {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
+      <span className="sr-only" role="status">
+        {copied ? "Link copied" : ""}
+      </span>
+    </Button>
   );
   const controls = members.length > 0 && (
     <div className="inline-flex flex-wrap items-center gap-1 text-xs">
@@ -756,7 +792,14 @@ function Session(
         title="Show participants (including you)"
         onClick={() => participants.current?.showModal()}
       >
-        {members.length} connected
+        {automatic && (
+          <Users
+            aria-hidden="true"
+            className="mr-1 inline size-4 text-cyan-600 dark:text-cyan-400"
+          />
+        )}
+        {members.length}
+        <span className={automatic ? "sr-only" : ""}> connected</span>
       </button>
       <dialog
         ref={participants}
@@ -834,16 +877,20 @@ function Session(
     </div>
   );
   if (connected && role) {
-    return (
+    return createPortal(
       <div
         data-testid="live-session"
-        className="inline-flex items-center gap-2 rounded-md border px-2 text-xs font-medium"
+        role="group"
+        aria-label="Co-writing controls"
+        className="fixed bottom-[max(5.5rem,env(safe-area-inset-bottom))] lg:bottom-4 left-1/2 z-30 inline-flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border bg-background/95 p-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur"
       >
         <span
           className={
-            role === "host"
-              ? "text-cyan-700 dark:text-cyan-400"
-              : "text-violet-600 dark:text-violet-400"
+            automatic
+              ? "sr-only"
+              : role === "host"
+                ? "text-cyan-700 dark:text-cyan-400"
+                : "text-violet-600 dark:text-violet-400"
           }
         >
           ● {role === "host" ? "Host" : `Guest ${me}`} · Live
@@ -856,10 +903,17 @@ function Session(
             .map((id) => ({ id, name: names[id] || fallback(id), cursor: cursors[id] ?? null }))}
           send={sendCursor}
         />
-        <Button variant="ghost" size="sm" onClick={() => stop()}>
-          Disconnect
+        <Button
+          aria-label="Disconnect"
+          title={role === "host" ? "End session" : "Leave session"}
+          variant="ghost"
+          size={automatic ? "icon-sm" : "sm"}
+          onClick={() => stop()}
+        >
+          {automatic ? <LogOut aria-hidden="true" className="size-4" /> : "Disconnect"}
         </Button>
-      </div>
+      </div>,
+      document.body,
     );
   }
   return createPortal(
@@ -880,7 +934,6 @@ function Session(
           Close
         </Button>
       </div>
-      {shareLink}
       {status && <p role="status">{status}</p>}
       {!role && draft === null && (
         <>

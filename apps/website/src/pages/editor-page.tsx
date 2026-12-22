@@ -1532,6 +1532,14 @@ export function EditorPage() {
   // Restoring a tab, opening a file and starting a new draft all replace Slate's document.
   // A path alone cannot distinguish two untitled tabs.
   const documentEpoch = useRef(0);
+  const [lostSession, setLostSession] = useState<number | null>(null);
+  const [savingCopy, setSavingCopy] = useState(false);
+  const lostDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (lostSession !== null && lostSession === documentEpoch.current)
+      lostDialog.current?.showModal();
+    else lostDialog.current?.close();
+  }, [lostSession]);
   const replaceEditorDocument = useCallback(
     (
       nextTitle: string,
@@ -1760,6 +1768,7 @@ export function EditorPage() {
       filePath: string,
       options?: {
         activateSelection?: boolean;
+        createOnly?: boolean;
         fingerprint?: string;
       },
     ) => {
@@ -1777,7 +1786,7 @@ export function EditorPage() {
 
       if (options?.activateSelection === false && !isSavingCurrentFile) return false;
       try {
-        if (isSavingCurrentFile) {
+        if (isSavingCurrentFile && !options?.createOnly) {
           const baseline = lastSavedMarkdownRef.current ?? currentMarkdownRef.current;
           const saved = await updateExistingFile(
             fileStorageMode,
@@ -1802,7 +1811,9 @@ export function EditorPage() {
           );
           if (!saved || currentFilePathRef.current !== filePath) return false;
         } else {
-          await writeFile(fileStorageMode, nativeDirectoryHandle, filePath, currentMarkdown);
+          await writeFile(fileStorageMode, nativeDirectoryHandle, filePath, currentMarkdown, {
+            createOnly: options?.createOnly,
+          });
         }
         if (documentEpoch.current !== saveEpoch) return false;
         const nextDocumentFormat = getDocumentFormatFromFilePath(filePath);
@@ -1873,7 +1884,7 @@ export function EditorPage() {
   );
 
   const persistCurrentFile = useCallback(
-    async (explicitFilePath?: string | null) => {
+    async (explicitFilePath?: string | null, options?: { createOnly?: boolean }) => {
       const defaultSavePath =
         currentFilePath ?? joinPath(selectedDirectoryPath, suggestFileName(title));
       const promptResult =
@@ -1891,7 +1902,7 @@ export function EditorPage() {
       const sanitizedFilePath = sanitizeFilePath(normalizedCandidatePath);
       if (!sanitizedFilePath) return false;
 
-      return await writeCurrentFileToPath(sanitizedFilePath);
+      return await writeCurrentFileToPath(sanitizedFilePath, options);
     },
     [currentFilePath, selectedDirectoryPath, title, writeCurrentFileToPath],
   );
@@ -3774,7 +3785,7 @@ export function EditorPage() {
               })
             }
           />
-          <div className="min-w-0 flex-1 px-4 pt-1 pb-28 sm:px-6 lg:px-8 lg:pb-8">
+          <div className="min-w-0 flex-1 px-4 pt-1 pb-28 sm:px-6 lg:px-8 lg:pb-8 [body:has([data-testid=live-session])_&]:pb-40 lg:[body:has([data-testid=live-session])_&]:pb-28">
             <div className={getPageWidthClass(pageWidthMode)} data-testid="page-width-container">
               <div className="sticky top-0 z-30 mb-4">
                 <div className="relative -mx-2 overflow-visible bg-gradient-to-b from-background via-background/95 to-background/75 px-2 pt-2 pb-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -3856,7 +3867,12 @@ export function EditorPage() {
                         <ModeToggle />
                         <Cowrite
                           markdown={currentMarkdown}
-                          live={{ editor, start: startLive, receive: receiveLive }}
+                          live={{
+                            editor,
+                            start: startLive,
+                            receive: receiveLive,
+                            hostLost: () => setLostSession(documentEpoch.current),
+                          }}
                           identity={JSON.stringify([
                             fileStorageMode,
                             currentFilePath,
@@ -4255,6 +4271,49 @@ export function EditorPage() {
           ) : null}
         </InlineEditorDialog>
 
+        <dialog
+          ref={lostDialog}
+          aria-labelledby="lost-host"
+          onCancel={() => setLostSession(null)}
+          className="m-auto w-[min(92vw,26rem)] space-y-4 rounded-xl border bg-background p-5 text-sm text-foreground shadow-lg backdrop:bg-black/40"
+        >
+          <h2 id="lost-host" className="text-lg font-semibold">
+            Host disconnected
+          </h2>
+          <p>Your draft is still here. New edits won’t sync with the group.</p>
+          {fileError && <p role="alert">{fileError}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setLostSession(null)}>
+              Keep editing
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={savingCopy}
+              onClick={() => {
+                if (lostSession === documentEpoch.current) closeTab(activeIndex);
+                setLostSession(null);
+              }}
+            >
+              Close tab
+            </Button>
+            <Button
+              size="sm"
+              disabled={savingCopy}
+              onClick={async () => {
+                if (lostSession !== documentEpoch.current) return setLostSession(null);
+                setSavingCopy(true);
+                try {
+                  if (await persistCurrentFile(null, { createOnly: true })) setLostSession(null);
+                } finally {
+                  setSavingCopy(false);
+                }
+              }}
+            >
+              Save a copy
+            </Button>
+          </div>
+        </dialog>
         <SettingsDialog
           autosaveEnabled={autosaveEnabled}
           webMCP={{ ...webMCP, enabled: webEnabled, toggle: setWebEnabled }}

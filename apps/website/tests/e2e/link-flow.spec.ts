@@ -1,9 +1,14 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { createDraft, editor, gotoEditor, rawMode } from "./helpers";
+import { createDraft, editor, gotoEditor } from "./helpers";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const room = "ab".repeat(16);
-const share = (page: Page) => page.getByLabel("Share link", { exact: true });
+async function copyLink(page: Page) {
+  await page.bringToFront();
+  await button(page, "Copy link").click();
+  await expect(page.getByTitle("Link copied")).toBeVisible();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
 
 test("one private link connects simultaneous writers only after Join and survives departures", async ({
   page: host,
@@ -43,8 +48,9 @@ test("one private link connects simultaneous writers only after Join and survive
   await expect(button(host, "Create invite")).toBeHidden();
   await host.getByLabel("Display name", { exact: true }).fill("Writer Zero");
   await button(host, "Create share link").click();
-  await expect(share(host)).toHaveValue(new URL(`/#join=${room}`, host.url()).href);
-  const link = await share(host).inputValue();
+  await host.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const link = await copyLink(host);
+  expect(link).toBe(new URL(`/#join=${room}`, host.url()).href);
   await expect(button(host, "Copy link")).toBeVisible();
   await Promise.all(
     guests.map(async (guest, i) => {
@@ -85,7 +91,7 @@ test("one private link connects simultaneous writers only after Join and survive
     expect(frame).not.toMatch(/Writer|Private opening|typ relay/);
     expect(JSON.parse(frame).sdp).toMatch(/^v=0/);
   }
-  await expect(share(host)).toHaveValue(link);
+  expect(await copyLink(host)).toBe(link);
   await expect(button(host, "Copy link")).toBeVisible();
   await host.getByTestId("participant-count").click();
   for (const name of ["Writer Zero", "Writer 1", "Writer 2"])
@@ -103,7 +109,7 @@ test("one private link connects simultaneous writers only after Join and survive
     await guest.close();
   }
   await expect(host.getByTestId("participant-count")).toHaveText("1 connected");
-  await expect(share(host)).toHaveValue(link);
+  expect(await copyLink(host)).toBe(link);
   await button(host, "Disconnect").click();
   await expect.poll(() => owner === undefined).toBe(true);
 });
@@ -150,7 +156,7 @@ test("an invite starts idle and explains expiry only after confirmation", async 
   await expect(page).toHaveURL("/");
 });
 
-test("a changed document revokes an unused share link", async ({ page }) => {
+test("switching documents revokes an unused share link", async ({ page }) => {
   let closed = false;
   await page.routeWebSocket("**/api/cowrite/new", (socket) => {
     socket.onClose(() => {
@@ -162,12 +168,8 @@ test("a changed document revokes an unused share link", async ({ page }) => {
   await page.getByTestId("mode-raw").click();
   await button(page, "Co-write").click();
   await button(page, "Create share link").click();
-  await expect(share(page)).toBeVisible();
-  await rawMode(page).evaluate((el: HTMLTextAreaElement) => {
-    el.setRangeText("Private", 0, el.value.length);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await expect(page.getByText(/The original document changed/)).toBeVisible();
-  await expect(share(page)).toBeHidden();
+  await expect(button(page, "Copy link")).toBeVisible();
+  await page.getByTestId("sidebar-new-file").click();
+  await expect(button(page, "Copy link")).toBeHidden();
   await expect.poll(() => closed).toBe(true);
 });

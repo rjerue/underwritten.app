@@ -180,12 +180,6 @@ html[data-palette]:not([data-palette="light"], [data-palette="dark"]) {
 .workspace-actions > button:hover {
   background: var(--accent);
 }
-.editor-tools:has([data-testid="live-session"]) .format-tools {
-  grid-column: 1/-1;
-  grid-row: 2;
-  border: 0;
-  padding: 0;
-}
 @container (width < 52rem) {
   .format-tools {
     grid-column: 1/-1;
@@ -207,17 +201,6 @@ html[data-palette]:not([data-palette="light"], [data-palette="dark"]) {
   }
   .workspace-actions > button {
     width: clamp(24px, 8.7cqw, 32px);
-  }
-}
-@container (width < 39rem) {
-  .workspace-actions:has([data-testid="live-session"]) {
-    grid-column: 1/-1;
-    grid-row: 3;
-    justify-self: stretch;
-    flex-wrap: wrap;
-  }
-  [data-testid="live-session"] {
-    flex-wrap: wrap;
   }
 }
 .theme-swatch {

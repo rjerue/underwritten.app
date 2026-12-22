@@ -479,6 +479,7 @@ export async function writeFile(
   nativeDirectoryHandle: FileSystemDirectoryHandle | null,
   filePath: string,
   content: string,
+  options?: { createOnly?: boolean },
 ) {
   const normalizedPath = normalizePath(filePath);
   if (normalizedPath.length === 0) {
@@ -491,6 +492,14 @@ export async function writeFile(
     dirname(normalizedPath),
     { create: true },
   );
+  if (options?.createOnly) {
+    try {
+      await directoryHandle.getFileHandle(basename(normalizedPath));
+      throw new Error(`“${normalizedPath}” already exists. Choose a different name.`);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    }
+  }
   const fileHandle = await directoryHandle.getFileHandle(basename(normalizedPath), {
     create: true,
   });
