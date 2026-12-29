@@ -42,6 +42,7 @@ export function normalizeDocumentValue(documentValue: Descendant[]) {
     return blankDocumentValue;
   }
 
+  if (isParagraphNode(lastNode) && lastNode.rawImport) return documentValue;
   if (isEmbeddedBlockPlaceholder(getNodeText(lastNode))) {
     return [...documentValue, createParagraph()];
   }
@@ -166,6 +167,16 @@ export function parsePlainTextDocument(text: string): StoredDraft {
 }
 
 export function parseDocumentContent(content: string, format: DocumentFormat): StoredDraft {
+  // Keep untrusted source inert and avoid creating a Slate node per newline.
+  if (format === "import")
+    return {
+      version: 2,
+      title: "",
+      value: [{ ...createParagraph(content), rawImport: true }],
+      tables: [],
+      codeBlocks: [],
+      imported: true,
+    };
   return format === "markdown" ? parseMarkdownDocument(content) : parsePlainTextDocument(content);
 }
 

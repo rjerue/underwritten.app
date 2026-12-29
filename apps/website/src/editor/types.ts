@@ -8,7 +8,7 @@ import type { FileStorageMode } from "../lib/file-system";
 
 export type ViewMode = "write" | "read" | "raw";
 
-export type DocumentFormat = "markdown" | "plain-text";
+export type DocumentFormat = "markdown" | "plain-text" | "import";
 
 export type TableData = {
   id: string;
@@ -25,6 +25,7 @@ export type CodeBlockData = {
 
 export type CustomElement = {
   type: "paragraph";
+  rawImport?: true;
   children: CustomText[];
 };
 
@@ -39,6 +40,7 @@ export type LegacyStoredDraft = {
 };
 
 export type StoredDraft = {
+  imported?: boolean;
   codeBlocks: CodeBlockData[];
   version: 2;
   title: string;

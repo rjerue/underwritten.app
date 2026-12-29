@@ -148,6 +148,19 @@ export function AboutPage() {
         <div className="space-y-4">
           <h3 className="text-lg font-semibold text-foreground">Working with agents</h3>
           <p className="text-sm leading-6 text-muted-foreground">
+            Give your chat agent the link to{" "}
+            <a
+              className="underline underline-offset-4 hover:text-foreground"
+              href="/SKILL.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              SKILL.md
+            </a>{" "}
+            and ask it to open a draft in Underwritten. The link it generates opens a new, unsaved
+            tab. Anyone with that link can read the draft.
+          </p>
+          <p className="text-sm leading-6 text-muted-foreground">
             In Settings → File Storage, select Native Folder and choose your notes folder. Open the
             same folder in your agent harness so it can read and edit the Markdown files directly.
             Save your changes before handing a file over.

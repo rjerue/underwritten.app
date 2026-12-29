@@ -26,6 +26,10 @@ In **Settings → File Storage**, select **Native Folder** and choose your notes
 
 For saved files in **Origin Storage**, open **Settings → WebMCP → Enable WebMCP** in a supported browser. A browser agent can call `underwritten_list` (optional directory `path`), `underwritten_read` (`path`), and `underwritten_write` (`path`, `content`). Omit `expectedContent` to create a new file; to replace a file, send its exact previously read text as `expectedContent`. Resolve unsaved edits first. Enabling this grants access to all saved browser files, not native folders or unsaved text. Access ends when you turn it off, reload, or change storage mode.
 
+### Open an agent-generated draft
+
+Give your agent [SKILL.md](https://underwritten.app/SKILL.md) to generate an **Open in Underwritten** link locally, without remote storage. Anyone with the link can read the full draft. If the link is too long for your chat app or browser, ask for a `.md` attachment instead.
+
 ## Apps
 
 - `apps/website`: the Underwritten web app and PWA

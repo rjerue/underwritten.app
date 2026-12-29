@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -70,6 +71,7 @@ import {
   starterTitle,
 } from "../editor/constants";
 import { buildInlineMarkdownRanges } from "../editor/inline-markdown";
+import { decodeImport } from "../editor/import-link";
 import { getPageWidthClass, getSidebarDesktopOffsetClass } from "../editor/layout";
 import {
   buildPageTitle,
@@ -859,7 +861,22 @@ function syncDomSelectionToVisibleLinkPreview(editor: Editor, selection: Range) 
 }
 
 export function EditorPage() {
-  const initialDraft = useMemo(() => loadDraft(), []);
+  // An unsaved link belongs to this browser tab, not the shared local draft.
+  const initialSession = useMemo(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem("underwritten.tabs.v1") || "null");
+    } catch {
+      return null;
+    }
+  }, []);
+  const initialImport = useMemo(
+    () =>
+      typeof initialSession?.source === "string"
+        ? { ...parseDocumentContent(initialSession.source, "import"), title: initialSession.title }
+        : null,
+    [initialSession],
+  );
+  const initialDraft = useMemo(() => initialImport ?? loadDraft(), [initialImport]);
   const initialAppearance = useMemo(() => loadAppearance(), []);
   const initialWorkspace = useMemo(() => loadWorkspaceSettings(), []);
   const initialTitle = initialDraft?.title ?? starterTitle;
@@ -879,8 +896,11 @@ export function EditorPage() {
   const [title, setTitle] = useState(initialTitle);
   const [codeBlocks, setCodeBlocks] = useState<CodeBlockData[]>(initialCodeBlocks);
   const [value, setValue] = useState<Descendant[]>(initialDocumentValue);
-  const [documentFormat, setDocumentFormat] = useState<DocumentFormat>("markdown");
-  const [viewMode, setViewMode] = useState<ViewMode>("write");
+  const [documentFormat, setDocumentFormat] = useState<DocumentFormat>(
+    initialDraft?.imported ? "import" : "markdown",
+  );
+  const [pendingImport, setPendingImport] = useState(!!initialImport);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialDraft?.imported ? "raw" : "write");
   const [tables, setTables] = useState<TableData[]>(initialTables);
   const [showTableSelector, setShowTableSelector] = useState(false);
   const [showSettingsDialog, setShowSettingsDialog] = useState(false);
@@ -931,15 +951,17 @@ export function EditorPage() {
   });
   const [webEnabled, setWebEnabled] = useState(false);
   const [currentFilePath, setCurrentFilePath] = useState<string | null>(
-    initialWorkspace?.currentFileName ?? null,
+    initialImport ? null : (initialWorkspace?.currentFileName ?? null),
   );
   const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(
-    initialWorkspace?.lastSavedFingerprint ??
-      (initialWorkspace?.currentFileName
-        ? currentDocumentFingerprint
-        : initialDraft
-          ? null
-          : starterDocumentFingerprint),
+    initialImport
+      ? null
+      : (initialWorkspace?.lastSavedFingerprint ??
+          (initialWorkspace?.currentFileName
+            ? currentDocumentFingerprint
+            : initialDraft
+              ? null
+              : starterDocumentFingerprint)),
   );
   const [treeEntriesByPath, setTreeEntriesByPath] = useState<Record<string, BrowserTreeEntry[]>>(
     {},
@@ -1600,6 +1622,7 @@ export function EditorPage() {
       );
       setCurrentFilePath(filePath);
       setDocumentFormat(nextDocumentFormat);
+      setPendingImport(false);
       setSelectedTreePath(filePath);
       setSelectedTreeKind("file");
       if (nextDocumentFormat === "plain-text") {
@@ -1640,41 +1663,54 @@ export function EditorPage() {
     codeBlocks: CodeBlockData[];
     viewMode: ViewMode;
     documentFormat: DocumentFormat;
+    pendingImport?: boolean;
     dirty: boolean;
     lastSavedFingerprint: string | null;
     lastSavedMarkdown: string | null;
     history?: typeof editor.history;
     scroll: number;
   };
+  function detachDirtyTabs(items: (BufferState | null)[]) {
+    return items
+      .filter((item) => !item || item.dirty)
+      .map((item) =>
+        item ? { ...item, path: null, lastSavedFingerprint: null, lastSavedMarkdown: null } : null,
+      );
+  }
   const [buffers, setBuffers] = useState<(BufferState | null)[]>(() => {
-    try {
-      const session = JSON.parse(sessionStorage.getItem("underwritten.tabs.v1") || "null");
-      if (
-        session?.mode === fileStorageMode &&
-        session.path === currentFilePath &&
-        Array.isArray(session.items) &&
-        session.items.filter((b: unknown) => b === null).length === 1
-      )
-        return session.items;
-    } catch {
-      /* Storage may be disabled. */
-    }
-    return [null];
+    const session = initialSession;
+    if (
+      !Array.isArray(session?.items) ||
+      session.items.filter((b: unknown) => b === null).length !== 1
+    )
+      return [null];
+    return session.mode === fileStorageMode && session.path === currentFilePath
+      ? session.items
+      : detachDirtyTabs(session.items);
   });
   const activeIndex = buffers.indexOf(null);
+  const importSource = pendingImport ? currentMarkdown : undefined;
+  const importTitle = pendingImport ? title : undefined;
   const pendingOpen = useRef(0);
   useEffect(() => {
     try {
       sessionStorage.setItem(
         "underwritten.tabs.v1",
-        JSON.stringify({ mode: fileStorageMode, path: currentFilePath, items: buffers }, (key, v) =>
-          key === "history" ? undefined : v,
+        JSON.stringify(
+          {
+            mode: fileStorageMode,
+            path: currentFilePath,
+            items: buffers,
+            source: importSource,
+            title: importTitle,
+          },
+          (key, v) => (key === "history" ? undefined : v),
         ),
       );
     } catch {
       setFileError("Could not back up open tabs. Save your work before reloading.");
     }
-  }, [buffers, currentFilePath, fileStorageMode]);
+  }, [buffers, currentFilePath, fileStorageMode, importSource, importTitle]);
   const snapshot = (): BufferState => ({
     path: currentFilePath,
     title,
@@ -1683,6 +1719,7 @@ export function EditorPage() {
     codeBlocks,
     viewMode,
     documentFormat,
+    pendingImport,
     dirty: hasUnsavedChanges,
     lastSavedFingerprint,
     lastSavedMarkdown,
@@ -1711,6 +1748,7 @@ export function EditorPage() {
     editor.history = next.history ?? { undos: [], redos: [] };
     setViewMode(next.viewMode);
     setDocumentFormat(next.documentFormat);
+    setPendingImport(!!next.pendingImport);
     setCurrentFilePath(next.path);
     setSelectedTreePath(next.path);
     setSelectedTreeKind(next.path ? "file" : null);
@@ -1735,15 +1773,7 @@ export function EditorPage() {
   const resetTabs = useCallback(() => {
     documentEpoch.current++;
     pendingOpen.current++;
-    setBuffers((items) =>
-      items
-        .filter((item) => !item || item.dirty)
-        .map((item) =>
-          item
-            ? { ...item, path: null, lastSavedFingerprint: null, lastSavedMarkdown: null }
-            : null,
-        ),
-    );
+    setBuffers(detachDirtyTabs);
   }, []);
 
   const detachDeletedFile = useCallback(
@@ -1812,7 +1842,7 @@ export function EditorPage() {
           if (!saved || currentFilePathRef.current !== filePath) return false;
         } else {
           await writeFile(fileStorageMode, nativeDirectoryHandle, filePath, currentMarkdown, {
-            createOnly: options?.createOnly,
+            createOnly: pendingImport || options?.createOnly,
           });
         }
         if (documentEpoch.current !== saveEpoch) return false;
@@ -1823,7 +1853,9 @@ export function EditorPage() {
             setTitle(nextTitle);
           }
           setCurrentFilePath(filePath);
-          setDocumentFormat(nextDocumentFormat);
+          setPendingImport(false);
+          if (documentFormat !== "import" || nextDocumentFormat === "plain-text")
+            setDocumentFormat(nextDocumentFormat);
           if (nextDocumentFormat === "plain-text") {
             setViewMode("raw");
           }
@@ -1879,6 +1911,8 @@ export function EditorPage() {
       markExternalFileConflict,
       nativeDirectoryHandle,
       shouldSyncTitleWithFilePath,
+      documentFormat,
+      pendingImport,
       title,
     ],
   );
@@ -1982,6 +2016,7 @@ export function EditorPage() {
     );
     setCurrentFilePath(null);
     setDocumentFormat("markdown");
+    setPendingImport(false);
     setViewMode("write");
     setSelectedTreePath(null);
     setSelectedTreeKind(null);
@@ -1990,6 +2025,27 @@ export function EditorPage() {
     clearExternalFileConflict();
     setFileError(null);
   }
+
+  const [importError, setImportError] = useState(false);
+  const openImport = useEffectEvent((markdown: string) => {
+    createNewFile(false, parseDocumentContent(markdown, "import"));
+    setDocumentFormat("import");
+    setPendingImport(true);
+    setViewMode("raw");
+    window.scrollTo(0, 0);
+  });
+  useEffect(() => {
+    function visit() {
+      const hash = location.hash;
+      if (!hash.startsWith("#import=")) return;
+      history.replaceState(history.state, "", location.pathname + location.search);
+      setImportError(false);
+      void decodeImport(hash).then(openImport, () => setImportError(true));
+    }
+    visit();
+    window.addEventListener("hashchange", visit);
+    return () => window.removeEventListener("hashchange", visit);
+  }, []);
 
   function startLive(role: "host" | "guest", markdown: string) {
     if (role === "guest") {
@@ -2172,10 +2228,22 @@ export function EditorPage() {
     ],
   );
 
+  function recordWorkspaceChange(storageMode: FileStorageMode) {
+    const shared = loadWorkspaceSettings();
+    if (shared)
+      saveWorkspaceSettings({
+        ...shared,
+        storageMode,
+        currentFileName: null,
+        lastSavedFingerprint: null,
+      });
+  }
+
   const chooseNativeFolder = useCallback(async () => {
     try {
       const directoryHandle = await pickNativeDirectory();
       await saveNativeDirectoryHandle(directoryHandle);
+      recordWorkspaceChange("native-folder");
       resetTabs();
       setNativeDirectoryHandle(directoryHandle);
       setCurrentFilePath(null);
@@ -2237,6 +2305,7 @@ export function EditorPage() {
     async (mode: FileStorageMode) => {
       setWebEnabled(false);
       resetTabs();
+      recordWorkspaceChange(mode);
       setFileStorageMode(mode);
       setCurrentFilePath(null);
       setLastSavedFingerprint(null);
@@ -3100,6 +3169,17 @@ export function EditorPage() {
 
   const handleViewModeChange = useCallback(
     (nextMode: ViewMode) => {
+      if (documentFormat === "import" && nextMode !== "raw") {
+        if (
+          !window.confirm(
+            "Trust this Markdown? Formatted views may load remote images or send diagrams to a rendering service.",
+          )
+        )
+          return;
+        const parsed = parseDocumentContent(currentMarkdown, "markdown");
+        replaceEditorDocument(title, parsed.value, parsed.tables, parsed.codeBlocks);
+        setDocumentFormat("markdown");
+      }
       if (documentFormat === "plain-text" && nextMode !== "raw") {
         setViewMode("raw");
         return;
@@ -3117,7 +3197,7 @@ export function EditorPage() {
 
       setViewMode(nextMode);
     },
-    [documentFormat, editor, viewMode],
+    [documentFormat, editor, viewMode, currentMarkdown, replaceEditorDocument, title],
   );
 
   const revealWriteFindMatch = useCallback(
@@ -3599,30 +3679,34 @@ export function EditorPage() {
   );
 
   useEffect(() => {
+    if (pendingImport) return;
     saveDraft({
+      imported: documentFormat === "import" || undefined,
       codeBlocks,
       version: 2,
       title,
       value,
       tables,
     });
-  }, [codeBlocks, tables, title, value]);
+  }, [codeBlocks, tables, title, value, documentFormat, pendingImport]);
 
   useEffect(() => {
+    const shared = pendingImport ? loadWorkspaceSettings() : null;
     saveWorkspaceSettings({
       autosaveEnabled,
-      currentFileName: currentFilePath,
-      lastSavedFingerprint,
+      currentFileName: shared ? shared.currentFileName : currentFilePath,
+      lastSavedFingerprint: shared ? shared.lastSavedFingerprint : lastSavedFingerprint,
       pageWidthMode,
       showLineNumbers,
       sidebarCollapsed,
       sidebarSide,
-      storageMode: fileStorageMode,
+      storageMode: shared?.storageMode ?? fileStorageMode,
     });
   }, [
     autosaveEnabled,
     currentFilePath,
     fileStorageMode,
+    pendingImport,
     lastSavedFingerprint,
     pageWidthMode,
     showLineNumbers,
@@ -3893,7 +3977,7 @@ export function EditorPage() {
                         />
                       </>
                     }
-                    documentFormat={documentFormat}
+                    documentFormat={documentFormat === "import" ? "markdown" : documentFormat}
                     editor={editor}
                     onInsertCodeBlock={() => insertCodeBlock()}
                     onInsertTable={insertTable}
@@ -4022,6 +4106,14 @@ export function EditorPage() {
               </div>
 
               <div className="relative">
+                {importError && (
+                  <p role="alert">
+                    Could not import Markdown. Check the link or use a file (limit: 256 KiB).{" "}
+                    <button type="button" onClick={() => setImportError(false)}>
+                      Dismiss
+                    </button>
+                  </p>
+                )}
                 <EditorContent
                   codeBlocks={codeBlocks}
                   currentMarkdown={currentMarkdown}

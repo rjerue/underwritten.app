@@ -289,6 +289,11 @@ test.describe("editor core flows", () => {
     await expect(page.getByRole("heading", { name: "Working with agents" })).toBeVisible();
     await expect(page.getByText("Open the same folder")).toBeVisible();
     await expect(page.getByText("For saved browser files, enable WebMCP")).toBeVisible();
+    const skill = page.getByRole("link", { name: "SKILL.md", exact: true });
+    await expect(skill).toHaveAttribute("href", "/SKILL.md");
+    const response = await page.request.get(new URL("/SKILL.md", page.url()).href);
+    expect(response.ok()).toBe(true);
+    expect(await response.text()).toContain("https://underwritten.app/#import=v1.");
     await expect(page.getByText("Problems? File an issue on GitHub")).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Problems? File an issue on GitHub" }),
