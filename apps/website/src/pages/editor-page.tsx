@@ -70,6 +70,7 @@ import {
   initialValue,
   starterTitle,
 } from "../editor/constants";
+import { formatShortcut, toggleEditorFormat, toggleFormat } from "../editor/format-shortcuts";
 import { buildInlineMarkdownRanges } from "../editor/inline-markdown";
 import { decodeImport } from "../editor/import-link";
 import { getPageWidthClass, getSidebarDesktopOffsetClass } from "../editor/layout";
@@ -2903,6 +2904,16 @@ export function EditorPage() {
 
       if (viewMode !== "write") return;
 
+      const token = formatShortcut(event);
+      if (token) {
+        event.preventDefault();
+        if (!event.repeat) {
+          syncEditorSelectionFromDom(editor);
+          HistoryEditor.withNewBatch(editor, () => toggleEditorFormat(editor, token));
+        }
+        return;
+      }
+
       if (isSelectAllShortcut(event)) {
         event.preventDefault();
 
@@ -3068,13 +3079,6 @@ export function EditorPage() {
     ],
   );
 
-  const handleRawKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      handleFindSurfaceShortcut(event);
-    },
-    [handleFindSurfaceShortcut],
-  );
-
   const deleteEmbeddedBlockPlaceholder = useCallback(
     (placeholder: string) => {
       const content = value.map((node) => getNodeText(node)).join("\n");
@@ -3165,6 +3169,23 @@ export function EditorPage() {
       setShowTableSelector(false);
     },
     [documentFormat],
+  );
+
+  const handleRawKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (handleFindSurfaceShortcut(event) || documentFormat === "plain-text") return;
+      const token = formatShortcut(event);
+      if (!token) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const raw = event.currentTarget;
+      const direction = raw.selectionDirection;
+      const edit = toggleFormat(raw.value, raw.selectionStart, raw.selectionEnd, token);
+      raw.setRangeText(edit.replacement, edit.from, edit.to);
+      raw.setSelectionRange(edit.start, edit.end, direction);
+      handleRawMarkdownChange(raw.value);
+    },
+    [documentFormat, handleFindSurfaceShortcut, handleRawMarkdownChange],
   );
 
   const handleViewModeChange = useCallback(
