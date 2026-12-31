@@ -8,7 +8,7 @@ In Origin Storage and Native Folder, use the search button or Ctrl/Cmd+Shift+P f
 
 **Local history** keeps automatic versions and manual checkpoints for saved paths in this browser, not inside the workspace. Compare, restore as a draft, or clear the file’s versions. History is limited to 25 entries per path and 150 overall, with a shared size cap. Renaming a file changes its history key. Clearing browser storage removes history, including versions of native files.
 
-Turn on **Review external edits** in Local history to compare incoming changes with the open draft. Changes made directly to files (including WebMCP writes) already exist in storage: review protects the editor, not the underlying file. Save a separate copy to keep both versions.
+Turn on **Review external edits** in Local history to compare incoming changes with the open draft. External changes are already on disk or in browser storage. Review protects your draft, not the underlying file. Save a separate copy to keep both versions.
 
 ## Co-write with a group
 
@@ -23,8 +23,6 @@ For offline collaboration, expand **Manual connection** on each device. Exchange
 ## Working with agents
 
 In **Settings → File Storage**, select **Native Folder** and choose your notes folder. Open that same folder in your agent harness and let it edit the Markdown files directly. Save any pending edits before handing a file over: the harness sees the files on disk, not unsaved text in your tab.
-
-For saved files in **Origin Storage**, open **Settings → WebMCP → Enable WebMCP** in a supported browser. A browser agent can call `underwritten_list` (optional directory `path`), `underwritten_read` (`path`), and `underwritten_write` (`path`, `content`). Omit `expectedContent` to create a new file; to replace a file, send its exact previously read text as `expectedContent`. Resolve unsaved edits first. Enabling this grants access to all saved browser files, not native folders or unsaved text. Access ends when you turn it off, reload, or change storage mode.
 
 ### Open an agent-generated draft
 
