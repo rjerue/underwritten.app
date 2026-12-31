@@ -1,59 +1,21 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gotoEditor, createDraft, editor } from "./helpers";
+import { connect } from "./share-link";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-async function invite(host: Page, guest: Page) {
+async function connectLive(host: Page, guest: Page) {
   await Promise.all([
     gotoEditor(host, createDraft(["Opening"])),
     gotoEditor(guest, createDraft(["Private"])),
   ]);
-  for (const page of [host, guest]) {
-    await page.getByTestId("workspace-collaborate").click();
-    await page.getByText("Manual connection", { exact: true }).click();
-  }
-  const toggle = host.getByLabel("Live visual editing");
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
-  await expect(host.getByText(/autosave/i)).toBeVisible();
-  await button(host, "Create invite").click();
-  const code = await host.getByLabel("Your invite").inputValue();
-  expect(code).not.toContain("Opening");
-  await guest.getByLabel("Paste invite").fill(code);
-  await expect(guest.getByText(/live visual editing.*new tab/i)).toBeVisible();
+  await connect(host, guest);
+  await expect(editor(guest)).toHaveText("Opening");
 }
 
-test("live visual invitations disclose autosave and the guest tab before answering", async ({
-  page: host,
-  browser,
-}) => {
-  const guest = await browser.newPage();
-  await invite(host, guest);
-  // A scratchpad answer must not activate a live host.
-  const code = JSON.parse(await guest.getByLabel("Paste invite").inputValue());
-  delete code.live;
-  await guest.getByLabel("Paste invite").fill(JSON.stringify(code));
-  await expect(guest.getByText(/live visual editing.*new tab/i)).toBeHidden();
-  await button(guest, "Create answer").click();
-  await host.getByLabel("Paste answer").fill(await guest.getByLabel("Your answer").inputValue());
-  await button(host, "Connect").click();
-  await expect(host.getByText(/could not connect/i)).toBeVisible();
-  await expect(host.getByTestId("live-session")).toHaveCount(0);
-  await guest.close();
-});
-
-async function connectLive(host: Page, guest: Page) {
-  await invite(host, guest);
-  await button(guest, "Create answer").click();
-  const answer = await guest.getByLabel("Your answer").inputValue();
-  expect(answer).not.toContain("Private");
-  await host.getByLabel("Paste answer").fill(answer);
-  await button(host, "Connect").click();
-  for (const page of [host, guest]) {
-    await expect(page.getByTestId("live-session")).toBeVisible();
-    await expect(page.getByRole("dialog", { name: /Co-write/ })).not.toBeVisible();
-    await expect(editor(page)).toHaveText("Opening");
-  }
+async function expectGuestLeft(host: Page, guest: Page) {
+  await expect(guest.getByTestId("live-session")).toHaveCount(0);
+  await expect(host.getByTestId("participant-count")).toHaveText("1 connected");
 }
 
 async function add(page: Page, suffix: string) {
@@ -81,7 +43,7 @@ test("live peers edit in place and stop sharing before returning to a private ta
   await expect(editor(host)).toHaveText("Opening A B");
   await guest.getByRole("tab", { selected: false }).click();
   await expect(editor(guest)).toHaveText("Private");
-  for (const page of [guest, host]) await expect(page.getByTestId("live-session")).toHaveCount(0);
+  await expectGuestLeft(host, guest);
   await expect(editor(host)).toHaveText("Opening A B");
   expect(await guest.locator("body").getAttribute("data-leaked")).toBeNull();
   await guest.close();
@@ -98,8 +60,8 @@ test("live cursor frames stay separate from Markdown and disappear on disconnect
   await expect(host.getByTestId("peer-cursor")).toBeVisible();
   await expect(editor(host)).toHaveText("Opening");
   await button(guest, "Disconnect").click();
+  await expectGuestLeft(host, guest);
   for (const page of [guest, host]) {
-    await expect(page.getByTestId("live-session")).toHaveCount(0);
     await expect(page.getByTestId("peer-cursor")).toHaveCount(0);
     await expect(editor(page)).toHaveText("Opening");
   }

@@ -93,8 +93,7 @@ export function AboutPage() {
           connections.
         </p>
         <p>
-          For offline collaboration on the same network, expand Manual connection and exchange
-          codes. Use the scratchpad to review changes before applying them.
+          If the host disconnects, guests can save a copy, keep editing locally, or close the tab.
         </p>
       </section>
       <section

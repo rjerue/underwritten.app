@@ -3986,15 +3986,6 @@ export function EditorPage() {
                           folder={nativeDirectoryHandle}
                           epoch={documentEpoch}
                           conflict={!!externalFileConflict}
-                          onApply={(text) => {
-                            const parsed = parseDocumentContent(text, documentFormat);
-                            replaceEditorDocument(
-                              title,
-                              parsed.value,
-                              parsed.tables,
-                              parsed.codeBlocks,
-                            );
-                          }}
                         />
                       </>
                     }

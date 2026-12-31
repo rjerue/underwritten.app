@@ -5,14 +5,12 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { Button } from "./ui/button";
 
 import { DraftStream, SharedText } from "./cowrite-text";
-const field = "w-full rounded-md border bg-background p-2 font-mono text-sm";
 type Props = {
   markdown: string;
   identity: string;
   folder: FileSystemDirectoryHandle | null;
   epoch: RefObject<number>;
   conflict: boolean;
-  onApply: (text: string) => void;
   live: {
     editor: import("slate").Editor;
     start: (role: "host" | "guest", markdown: string) => void;
@@ -23,22 +21,22 @@ type Props = {
 
 export function Cowrite(props: Props) {
   const [room, setRoom] = useState<string | null>(() => invitation());
-  const [automatic, setAutomatic] = useState(false);
+  const [started, setStarted] = useState(false);
   useLayoutEffect(() => {
     // Only idle guests follow the fragment; never interrupt a host or a joined writer.
-    if (room === "" || automatic) return;
+    if (room === "" || started) return;
     const visit = () => setRoom(invitation());
     visit();
     window.addEventListener("hashchange", visit);
     return () => window.removeEventListener("hashchange", visit);
-  }, [room, automatic]);
+  }, [room, started]);
   if (room !== null)
     return (
       <Session
         {...props}
         room={room}
-        automatic={automatic}
-        setAutomatic={setAutomatic}
+        started={started}
+        setStarted={setStarted}
         close={() => {
           if (room && room === invitation())
             history.replaceState(history.state, "", location.pathname + location.search);
@@ -67,41 +65,18 @@ function invitation() {
   return location.hash.startsWith("#join=") ? location.hash.slice(6) || "invalid" : null;
 }
 
-function validStun(url: string) {
-  const match = /^stun:([a-z0-9.-]{1,253})(?::([0-9]{1,5}))?$/i.exec(url);
-  if (!match) return false;
-  const port = Number(match[2] ?? 3478);
-  return (
-    port > 0 &&
-    port <= 65535 &&
-    match[1].split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-  );
-}
-
 class RelayError extends Error {}
 
-function signal(code: string | { type: string; sdp?: string }, type: "offer" | "answer") {
-  if (typeof code === "string" && code.length > 16384) throw Error();
-  const data = typeof code === "string" ? JSON.parse(code) : code;
+function signal(type: "offer" | "answer", sdp: unknown): RTCSessionDescriptionInit {
   if (
-    data.type !== type ||
-    (data.live !== undefined && typeof data.live !== "boolean") ||
-    typeof data.sdp !== "string" ||
-    new TextEncoder().encode(data.sdp).length > 64 * 1024 ||
-    !/^m=application /m.test(data.sdp) ||
-    /^m=(?!application )/m.test(data.sdp)
+    typeof sdp !== "string" ||
+    new TextEncoder().encode(sdp).length > 64 * 1024 ||
+    !/^m=application /m.test(sdp) ||
+    /^m=(?!application )/m.test(sdp)
   )
     throw Error();
-  if (/^\s*a=candidate:[^\r\n]*\btyp\s+relay\b/im.test(data.sdp)) throw new RelayError();
-  return { type, sdp: data.sdp as string, live: data.live === true };
-}
-
-function liveInvite(code: string) {
-  try {
-    return signal(code, "offer").live;
-  } catch {
-    return false;
-  }
+  if (/^\s*a=candidate:[^\r\n]*\btyp\s+relay\b/im.test(sdp)) throw new RelayError();
+  return { type, sdp };
 }
 
 type Target = Pick<Props, "identity" | "folder" | "markdown"> & { epoch: number };
@@ -145,27 +120,25 @@ type Link = {
 function Session(
   props: Props & {
     room: string;
-    automatic: boolean;
-    setAutomatic: (value: boolean) => void;
+    started: boolean;
+    setStarted: (value: boolean) => void;
     close: () => void;
   },
 ) {
-  const { markdown, identity, folder, epoch, onApply, close } = props;
-  const { room } = props;
+  const { markdown, identity, folder, epoch, close, room } = props;
+  const role = room ? "guest" : "host";
   const socket = useRef<WebSocket | null>(null);
   const waiting = useRef<number | undefined>(undefined);
   const [url, setUrl] = useState("");
-  const { automatic, setAutomatic } = props;
+  const { started, setStarted } = props;
   const latest = useRef(props);
   const target = useRef<Target | null>(null);
   const applying = useRef(false);
   const [connected, setConnected] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const inviteDialog = useRef<HTMLDialogElement>(null);
   // The host maintains an independent ordered edit/ack history per connection.
   // Guests have a single link (id 0) and never receive another guest's SDP.
   const links = useRef(new Map<number, Link>());
-  const pending = useRef<Link | null>(null);
   const shared = useRef<string | null>(null);
   const [members, setMembers] = useState<number[]>([]);
   const [name, setName] = useState("");
@@ -174,61 +147,17 @@ function Session(
   const known = useRef(new Set<number>());
   const [me, setMe] = useState(0);
   const [cursors, setCursors] = useState<Record<number, PeerCursor | null>>({});
-  const [adding, setAdding] = useState(false);
-  const pad = useRef<HTMLTextAreaElement>(null);
   const [original] = useState(() => ({ markdown, identity, folder, epoch: epoch.current }));
-  const [draft, setDraft] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const [manual, setManual] = useState(false);
-  const [visual, setVisual] = useState(false);
-  const [useStun, setUseStun] = useState(false);
-  const [server, setServer] = useState(cloudflare);
-  const invalidServer = useStun && !validStun(server.trim());
-  const [incoming, setIncoming] = useState("");
-  const [outgoing, setOutgoing] = useState("");
-  const [role, setRole] = useState<"host" | "guest" | null>(null);
   function originalChanged(current: Props) {
     return !matches(original, current) || original.markdown !== current.markdown;
   }
   const changed = originalChanged(props);
   const [notice, setNotice] = useState("");
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice("Copied.");
-    } catch {
-      setNotice("Clipboard unavailable. Select the text and copy manually.");
-    }
-  }
-  function download(value: string) {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([value], { type: "text/markdown;charset=utf-8" }));
-    link.download = "scratchpad.md";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
-
-  function requestClose() {
-    if (
-      draft !== null &&
-      draft !== markdown &&
-      !window.confirm("Discard the shared draft? Copy, download or apply it first to keep it.")
-    )
-      return;
-    close();
-  }
-
   function release(link: Link) {
     clearTimeout(link.gathering);
     clearTimeout(link.timer);
     links.current.delete(link.id);
-    if (pending.current === link) {
-      pending.current = null;
-      setAdding(false);
-      setIncoming("");
-      setOutgoing("");
-      inviteDialog.current?.close();
-    }
     link.dc?.close();
     link.pc.close();
   }
@@ -241,7 +170,7 @@ function Session(
   }
   function stop(reason = "Disconnected") {
     closeSocket();
-    setAutomatic(false);
+    setStarted(false);
     for (const link of links.current.values()) release(link);
     shared.current = null;
     setMembers([]);
@@ -251,9 +180,6 @@ function Session(
       close();
       return;
     }
-    setRole(null);
-    setIncoming("");
-    setOutgoing("");
     setStatus(reason);
   }
   function roster() {
@@ -285,7 +211,7 @@ function Session(
     if (!hosting && links.current.size === 1) return stop(reason);
     release(link);
     setCursors((old) => ({ ...old, [link.id]: null }));
-    if (target.current || link.signalId === undefined) roster();
+    if (target.current) roster();
     if (reason !== "Disconnected") setNotice(reason);
   }
   function publish(next: string, except?: Link) {
@@ -372,8 +298,7 @@ function Session(
       return stop("Could not connect to the share service.");
     }
     socket.current = ws;
-    setAutomatic(true);
-    setRole(room ? "guest" : "host");
+    setStarted(true);
     setNotice("");
     setStatus(room ? "Connecting…" : "Creating link…");
     function unavailable() {
@@ -398,7 +323,7 @@ function Session(
         if (room) {
           if (type !== "offer" || links.current.size) return unavailable();
           clearTimeout(waiting.current);
-          await negotiate("guest", { ws, sdp });
+          await negotiate(ws, { role: "guest", sdp });
           return;
         }
         if (
@@ -417,13 +342,12 @@ function Session(
         if (typeof id !== "string") return unavailable();
         const peer = Array.from(links.current.values()).find((link) => link.signalId === id);
         if (type === "join" && !peer) {
-          // Each request has its own ICE gathering and answer lifecycle, independent of manual invites.
-          await negotiate("host", { ws, id });
+          await negotiate(ws, { role: "host", id });
         } else if (peer && !peer.ready && !peer.answered) {
           if (type === "leave") release(peer);
           if (type === "answer") {
             try {
-              const answer = signal({ type, sdp }, "answer");
+              const answer = signal("answer", sdp);
               peer.answered = true;
               await peer.pc.setRemoteDescription(answer);
             } catch {
@@ -438,59 +362,31 @@ function Session(
   }
 
   async function negotiate(
-    action: "host" | "guest" | "finish",
-    auto?: { ws: WebSocket; id?: string; sdp?: string },
+    ws: WebSocket,
+    peer: { role: "host"; id: string } | { role: "guest"; sdp: unknown },
   ) {
-    let link = auto ? null : pending.current;
+    let link: Link | undefined;
     try {
-      if (action === "finish" && link) {
-        const answer = signal(incoming, "answer");
-        if (answer.live !== visual) throw Error();
-        setOutgoing("");
-        setStatus("Connecting…");
-        await link.pc.setRemoteDescription(answer);
-        return;
-      }
-      if (action === "finish" || link || (!auto && invalidServer)) return;
-      const offer =
-        action === "guest"
-          ? signal(auto ? { type: "offer", sdp: auto.sdp } : incoming, "offer")
-          : null;
-      const isLive = !!auto || (offer?.live ?? visual);
-      const extra = links.current.size > 0;
-      if (!auto && extra && (action !== "host" || role !== "host")) return;
-      if (isLive && !extra && changed) throw Error();
-      const label = isLive ? "markdown-live-group-v1" : "markdown-group-v1";
+      const offer = peer.role === "guest" ? signal("offer", peer.sdp) : null;
+      const label = "markdown-live-group-v1";
       const connection = new RTCPeerConnection({
-        iceServers: auto ? [{ urls: cloudflare }] : useStun ? [{ urls: server.trim() }] : [],
+        iceServers: [{ urls: cloudflare }],
       });
       let id = offer ? 0 : 1;
       while (links.current.has(id)) id++;
       const endpoint: Link = { id, pc: connection, ready: false };
       link = endpoint;
-      if (auto) {
-        endpoint.signalId = auto.id;
-        endpoint.timer = window.setTimeout(
-          () => drop(endpoint, "Direct connection timed out. Try another network."),
-          45000,
-        );
-      } else pending.current = endpoint;
+      if (peer.role === "host") endpoint.signalId = peer.id;
+      endpoint.timer = window.setTimeout(
+        () => drop(endpoint, "Direct connection timed out. Try another network."),
+        45000,
+      );
       links.current.set(id, endpoint);
-      if (!auto) {
-        setRole(action);
-        setStatus("Preparing connection…");
-        setIncoming("");
-        setNotice("");
-        if (extra) {
-          setAdding(true);
-          inviteDialog.current?.showModal();
-        }
-      }
       const active = () => links.current.get(id) === endpoint;
       const end = () => {
         if (
           active() &&
-          action === "guest" &&
+          peer.role === "guest" &&
           endpoint.ready &&
           target.current &&
           matches(target.current, latest.current)
@@ -498,9 +394,7 @@ function Session(
           latest.current.live.hostLost();
         drop(
           endpoint,
-          auto && !endpoint.ready
-            ? "Direct connection failed. Try another network."
-            : "Disconnected",
+          !endpoint.ready ? "Direct connection failed. Try another network." : "Disconnected",
         );
       };
       connection.onconnectionstatechange = () => {
@@ -510,31 +404,16 @@ function Session(
         if (active() && connection.localDescription) {
           clearTimeout(endpoint.gathering);
           connection.onicegatheringstatechange = null;
-          if (auto) {
-            const { ws, id } = auto;
-            if (socket.current !== ws || ws.readyState !== WebSocket.OPEN) return end();
-            const { type, sdp } = connection.localDescription;
-            ws.send(JSON.stringify({ type, id, sdp }));
-            // After the answer, only WebRTC determines whether the connection succeeds.
-            if (action === "guest") closeSocket();
-            return;
-          }
-          setOutgoing(
-            JSON.stringify({
-              ...connection.localDescription.toJSON(),
-              ...(isLive && { live: true }),
-            }),
-          );
-          setStatus(
-            action === "host"
-              ? "Send your invite, then paste their answer."
-              : "Send your answer back to the host.",
-          );
+          if (socket.current !== ws || ws.readyState !== WebSocket.OPEN) return end();
+          const { type, sdp } = connection.localDescription;
+          ws.send(JSON.stringify({ type, id: endpoint.signalId, sdp }));
+          // After the answer, only WebRTC determines whether the connection succeeds.
+          if (peer.role === "guest") closeSocket();
         }
       }
       connection.onicegatheringstatechange = () => {
         if (connection.iceGatheringState === "complete") sendDescription();
-        else if (auto && connection.iceGatheringState === "gathering") {
+        else if (connection.iceGatheringState === "gathering") {
           // Blocked STUN can stall gathering on a LAN. Use the direct candidates
           // already collected rather than waiting for every STUN retry.
           endpoint.gathering = window.setTimeout(() => {
@@ -561,19 +440,15 @@ function Session(
         const text = (endpoint.text = new SharedText(null));
         dc.onopen = () => {
           if (!active()) return;
-          if (action === "host") {
+          if (peer.role === "host") {
             try {
-              if (isLive && target.current && !matches(target.current, latest.current))
+              if (
+                !target.current ||
+                !matches(target.current, latest.current) ||
+                shared.current === null
+              )
                 throw Error();
-              const value = shared.current ?? original.markdown.replace(/\r\n?/g, "\n");
-              if (shared.current === null) {
-                if (isLive) startLive("host", value);
-                else {
-                  if (originalChanged(latest.current)) throw Error();
-                  setDraft(value);
-                }
-              }
-              shared.current = value;
+              const value = shared.current;
               endpoint.text = new SharedText(value);
               transport.send(value);
               ready();
@@ -586,12 +461,6 @@ function Session(
         function ready() {
           endpoint.ready = true;
           clearTimeout(endpoint.timer);
-          pending.current = null;
-          setAdding(false);
-          inviteDialog.current?.close();
-          setOutgoing("");
-          setIncoming("");
-          setStatus("Connected");
         }
         dc.onmessage = ({ data }) => {
           if (!active()) return;
@@ -600,11 +469,10 @@ function Session(
             if (message === null) return;
             const state = endpoint.text!;
             if (!endpoint.ready) {
-              if (action !== "guest") throw Error();
+              if (peer.role !== "guest") throw Error();
               text.receive(message);
               shared.current = message;
-              if (isLive) startLive("guest", message);
-              else setDraft(message);
+              startLive("guest", message);
               ready();
               const label = displayName(name);
               if (label) transport.send("name:" + label);
@@ -612,14 +480,14 @@ function Session(
             }
             // Accept a single display name from this connection, never a claimed peer ID.
             if (message.startsWith("name:")) {
-              if (action !== "host" || endpoint.name !== undefined || message.length > 69)
+              if (peer.role !== "host" || endpoint.name !== undefined || message.length > 69)
                 throw Error();
               endpoint.name = displayName(message.slice(5));
               roster();
               return;
             }
             if (message.startsWith("roster:")) {
-              if (action !== "guest") throw Error();
+              if (peer.role !== "guest") throw Error();
               const { ids, you, labels } = JSON.parse(message.slice(7));
               if (
                 !Array.isArray(ids) ||
@@ -640,43 +508,32 @@ function Session(
               setCursors((old) => Object.fromEntries(ids.map((n) => [n, old[n] ?? null])));
               return;
             }
-            if (isLive && message.startsWith("cursor:")) {
+            if (message.startsWith("cursor:")) {
               if (message.length > 256) throw Error();
               const packet = JSON.parse(message.slice(7));
-              const source = action === "host" ? id : packet.id;
+              const source = peer.role === "host" ? id : packet.id;
               const cursor = parseCursor(packet.cursor);
               if (
                 !Number.isInteger(source) ||
                 source < 0 ||
-                (action === "guest" && !known.current.has(source)) ||
+                (peer.role === "guest" && !known.current.has(source)) ||
                 (packet.cursor !== null && !cursor)
               )
                 throw Error();
               setCursors((old) => ({ ...old, [source]: cursor }));
-              if (action === "host") broadcastCursor(source, cursor, endpoint);
+              if (peer.role === "host") broadcastCursor(source, cursor, endpoint);
               return;
             }
             const change = state.receive(message);
             if (!change || state.value === null) return;
             const value = state.value;
-            if (isLive) {
-              const doc = target.current;
-              if (!doc || !matches(doc, latest.current)) throw Error();
-              applying.current = true;
-              try {
-                flushSync(() => latest.current.live.receive(value));
-              } finally {
-                applying.current = false;
-              }
-            } else {
-              const node = pad.current;
-              if (node) {
-                const start = change.mapPos(node.selectionStart, 1),
-                  finish = change.mapPos(node.selectionEnd, 1);
-                node.value = value;
-                node.setSelectionRange(start, finish);
-              }
-              setDraft(value);
+            const doc = target.current;
+            if (!doc || !matches(doc, latest.current)) throw Error();
+            applying.current = true;
+            try {
+              flushSync(() => latest.current.live.receive(value));
+            } finally {
+              applying.current = false;
             }
             if (active()) {
               transport.send("ack");
@@ -695,56 +552,16 @@ function Session(
     } catch (error) {
       const reason =
         error instanceof RelayError
-          ? "This code uses a relay. Ask for a direct WebRTC connection."
-          : auto
-            ? "Direct connection failed. Try another network."
-            : "Could not connect. Check the code and try a new invite.";
+          ? "Relay connections are not supported. Use a direct WebRTC connection."
+          : "Direct connection failed. Try another network.";
       if (link) drop(link, reason);
-      else if (auto?.id !== undefined) {
-        if (auto.ws.readyState === WebSocket.OPEN)
-          auto.ws.send(JSON.stringify({ type: "reject", id: auto.id }));
+      else if (peer.role === "host") {
+        if (ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify({ type: "reject", id: peer.id }));
         setNotice(reason);
-      } else if (!links.current.size) stop(reason);
-      else setNotice(reason);
+      } else stop(reason);
     }
   }
-  const exchange = (
-    <>
-      {" "}
-      {outgoing && (
-        <>
-          <label className="block">
-            Your {role === "host" ? "invite" : "answer"}
-            <textarea
-              readOnly
-              className={field}
-              onFocus={(e) => e.target.select()}
-              value={outgoing}
-            />
-          </label>
-          <Button variant="outline" onClick={() => void copy(outgoing)}>
-            Copy {role === "host" ? "invite" : "answer"}
-          </Button>
-          {role === "host" && (
-            <>
-              <label className="block">
-                Paste answer
-                <textarea
-                  className={field}
-                  maxLength={16384}
-                  value={incoming}
-                  onChange={(e) => setIncoming(e.target.value)}
-                />
-              </label>
-              <Button disabled={!incoming} onClick={() => void negotiate("finish")}>
-                Connect
-              </Button>
-            </>
-          )}
-        </>
-      )}
-    </>
-  );
   const [copied, setCopied] = useState(false);
   useLayoutEffect(() => {
     if (!copied) return;
@@ -792,14 +609,9 @@ function Session(
         title="Show participants (including you)"
         onClick={() => participants.current?.showModal()}
       >
-        {automatic && (
-          <Users
-            aria-hidden="true"
-            className="mr-1 inline size-4 text-cyan-600 dark:text-cyan-400"
-          />
-        )}
+        <Users aria-hidden="true" className="mr-1 inline size-4 text-cyan-600 dark:text-cyan-400" />
         {members.length}
-        <span className={automatic ? "sr-only" : ""}> connected</span>
+        <span className="sr-only"> connected</span>
       </button>
       <dialog
         ref={participants}
@@ -831,52 +643,15 @@ function Session(
           ))}
         </ul>
       </dialog>
-      {automatic && role === "host" && (
+      {role === "host" && (
         <>
           {shareLink}
           {notice && <span role="status">{notice}</span>}
         </>
       )}
-      {!automatic && role === "host" && (
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={adding}
-            onClick={() => void negotiate("host")}
-          >
-            Invite guest
-          </Button>
-          {createPortal(
-            <dialog
-              ref={inviteDialog}
-              aria-label="Invite guest"
-              className="m-auto w-[min(94vw,30rem)] space-y-3 rounded-xl border bg-background p-5 text-foreground backdrop:bg-black/50"
-              onCancel={(e) => {
-                e.preventDefault();
-                if (pending.current) drop(pending.current);
-              }}
-            >
-              <h2 className="font-semibold">Invite one more writer</h2>
-              <p>{status}</p>
-              {exchange}
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  if (pending.current) drop(pending.current);
-                }}
-              >
-                Cancel invite
-              </Button>
-            </dialog>,
-            document.body,
-          )}
-          {notice && connected && <span role="status">{notice}</span>}
-        </>
-      )}
     </div>
   );
-  if (connected && role) {
+  if (connected) {
     return createPortal(
       <div
         data-testid="live-session"
@@ -884,17 +659,7 @@ function Session(
         aria-label="Co-writing controls"
         className="fixed bottom-[max(5.5rem,env(safe-area-inset-bottom))] lg:bottom-4 left-1/2 z-30 inline-flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl border bg-background/95 p-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur"
       >
-        <span
-          className={
-            automatic
-              ? "sr-only"
-              : role === "host"
-                ? "text-cyan-700 dark:text-cyan-400"
-                : "text-violet-600 dark:text-violet-400"
-          }
-        >
-          ● {role === "host" ? "Host" : `Guest ${me}`} · Live
-        </span>
+        <span className="sr-only">● {role === "host" ? "Host" : `Guest ${me}`} · Live</span>
         {controls}
         <LiveCursors
           editor={props.live.editor}
@@ -907,10 +672,10 @@ function Session(
           aria-label="Disconnect"
           title={role === "host" ? "End session" : "Leave session"}
           variant="ghost"
-          size={automatic ? "icon-sm" : "sm"}
+          size="icon-sm"
           onClick={() => stop()}
         >
-          {automatic ? <LogOut aria-hidden="true" className="size-4" /> : "Disconnect"}
+          <LogOut aria-hidden="true" className="size-4" />
         </Button>
       </div>,
       document.body,
@@ -923,19 +688,19 @@ function Session(
       className="m-auto w-[min(94vw,36rem)] space-y-4 rounded-xl border bg-background p-5 text-sm text-foreground shadow-lg backdrop:bg-black/50"
       onCancel={(event) => {
         event.preventDefault();
-        requestClose();
+        close();
       }}
     >
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold" id="cowrite-heading">
           Co-write
         </h2>
-        <Button variant="ghost" size="sm" onClick={requestClose}>
+        <Button variant="ghost" size="sm" onClick={close}>
           Close
         </Button>
       </div>
       {status && <p role="status">{status}</p>}
-      {!role && draft === null && (
+      {!started && (
         <>
           <label className="block">
             Display name
@@ -948,167 +713,24 @@ function Session(
               autoComplete="off"
             />
           </label>
-          {!manual && (
-            <div className="space-y-3">
-              <p className="text-muted-foreground">
-                {room
-                  ? "The host’s document opens in a new tab. Your edits and cursor are shared live. The host’s autosave rules apply."
-                  : "Anyone with the link can edit this document live. Normal autosave rules apply. Stay connected and share privately."}{" "}
-                Direct WebRTC and Cloudflare STUN can reveal your IP address. Switching documents
-                disconnects you.
-              </p>
-              <Button disabled={changed} onClick={connectLink}>
-                {room ? "Join" : "Create share link"}
-              </Button>
-            </div>
-          )}
-          {!room && (
-            <details
-              className="space-y-3"
-              open={manual}
-              onToggle={(event) => setManual(event.currentTarget.open)}
-            >
-              <summary className="cursor-pointer text-muted-foreground">Manual connection</summary>
-              <p>
-                Direct WebRTC only. The host must stay connected. Exchange codes privately; they can
-                reveal IP addresses.
-              </p>
-              <p>
-                Hosting shares the current document’s text when connected. By default, edits stay in
-                a shared scratchpad until you apply them. No other files are shared.
-              </p>
-              <div className="space-y-2 rounded-md border p-3">
-                <label className="flex items-center gap-2 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={useStun}
-                    onChange={(event) => setUseStun(event.target.checked)}
-                  />
-                  Use STUN for different networks
-                </label>
-                {useStun ? (
-                  <>
-                    <p className="text-xs text-muted-foreground">
-                      When you create a code, this server sees your IP address and port, not your
-                      writing. Each person opts in separately.
-                    </p>
-                    <label className="block">
-                      STUN server
-                      <input
-                        className={field}
-                        value={server}
-                        onChange={(event) => setServer(event.target.value)}
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        aria-invalid={invalidServer}
-                      />
-                    </label>
-                    {invalidServer && (
-                      <p role="alert">
-                        Use one stun:hostname:port address. TURN relays aren’t supported.
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No discovery server. Best on the same local network.
-                  </p>
-                )}
-              </div>
-              <label className="flex items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  checked={visual}
-                  onChange={(event) => setVisual(event.target.checked)}
-                />
-                Live visual editing
-              </label>
-              {visual && (
-                <p>
-                  All participants edit your current document in place and share cursors. Normal
-                  autosave rules apply. Switching documents disconnects you.
-                </p>
-              )}
-              <Button disabled={invalidServer || changed} onClick={() => void negotiate("host")}>
-                Create invite
-              </Button>
-              <label className="block">
-                Paste invite
-                <textarea
-                  maxLength={16384}
-                  className={field}
-                  value={incoming}
-                  onChange={(e) => setIncoming(e.target.value)}
-                />
-              </label>
-              {liveInvite(incoming) && (
-                <p role="status">
-                  Live visual editing: the host’s document opens in a new tab. Your edits and cursor
-                  are shared immediately. The host’s autosave rules apply. Your current document
-                  stays private.
-                </p>
-              )}
-              <Button
-                variant="outline"
-                disabled={invalidServer || !incoming || (liveInvite(incoming) && changed)}
-                onClick={() => void negotiate("guest")}
-              >
-                Create answer
-              </Button>
-            </details>
-          )}
-        </>
-      )}
-      {!adding && exchange}
-      {!connected && draft !== null && controls}
-      {draft !== null && (
-        <>
-          <label className="block">
-            Shared Markdown
-            <textarea
-              ref={pad}
-              rows={10}
-              className={field}
-              value={draft}
-              readOnly={!role}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                try {
-                  publish(e.target.value);
-                } catch {
-                  stop("Disconnected. Your last edits may not have arrived.");
-                }
-              }}
-            />
-          </label>
-          <p>
-            Disconnect and review before applying. Apply replaces this editor’s text and normal
-            autosave rules apply. Closing discards the scratchpad.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={!!role || changed}
-              onClick={() => {
-                if (!changed && original.epoch === epoch.current && !links.current.size) {
-                  onApply(draft);
-                  close();
-                }
-              }}
-            >
-              Apply to editor
-            </Button>
-            <Button variant="outline" onClick={() => void copy(draft)}>
-              Copy Markdown
-            </Button>
-            <Button variant="outline" onClick={() => download(draft)}>
-              Download Markdown
+          <div className="space-y-3">
+            <p className="text-muted-foreground">
+              {room
+                ? "The host’s document opens in a new tab. Your edits and cursor are shared live. The host’s autosave rules apply."
+                : "Anyone with the link can edit this document live. Normal autosave rules apply. Stay connected and share privately."}{" "}
+              Direct WebRTC and Cloudflare STUN can reveal your IP address. Switching documents
+              disconnects you.
+            </p>
+            <Button disabled={changed} onClick={connectLink}>
+              {room ? "Join" : "Create share link"}
             </Button>
           </div>
         </>
       )}
-      {changed && <p role="alert">The original document changed. Copy or download instead.</p>}
-      {notice && <p role="status">{notice}</p>}
-      {role && (
+      {changed && (
+        <p role="alert">The original document changed. Close this dialog and try again.</p>
+      )}
+      {started && (
         <Button className="ml-2" variant="outline" onClick={() => stop()}>
           Disconnect
         </Button>

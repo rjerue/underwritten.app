@@ -1,27 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gotoEditor, createDraft, editor } from "./helpers";
+import { connect } from "./share-link";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-
-async function connect(host: Page, guest: Page) {
-  for (const page of [host, guest]) {
-    await page.getByTestId("workspace-collaborate").click();
-    await page.getByText("Manual connection", { exact: true }).click();
-  }
-  const live = host.getByRole("checkbox", { name: "Live visual editing" });
-  await expect(live).toBeVisible();
-  await expect(live).not.toBeChecked();
-  await live.check();
-  await button(host, "Create invite").click();
-  await guest.getByLabel("Paste invite").fill(await host.getByLabel("Your invite").inputValue());
-  await button(guest, "Create answer").click();
-  await host.getByLabel("Paste answer").fill(await guest.getByLabel("Your answer").inputValue());
-  await button(host, "Connect").click();
-  for (const page of [host, guest]) {
-    await expect(page.getByTestId("live-session")).toBeVisible({ timeout: 15000 });
-    await expect(page.getByLabel("Shared Markdown")).toBeHidden();
-  }
-}
 
 for (const native of [false, true])
   test(`live guest edits save only to the shared ${native ? "native" : "OPFS"} document`, async ({
@@ -100,7 +81,8 @@ test("visual peers keep their caret and disconnect before sharing another tab", 
   await expect(editor(host)).toHaveText("First Opening!");
   await guest.getByRole("tab", { name: /Private/ }).click();
   await expect(editor(guest)).toHaveText("Secret");
-  for (const page of [host, guest]) await expect(button(page, "Disconnect")).toBeHidden();
+  await expect(button(guest, "Disconnect")).toBeHidden();
+  await expect(host.getByTestId("participant-count")).toHaveText("1 connected");
   await expect(editor(host)).toHaveText("First Opening!");
   await guest.getByRole("tab").last().click();
   await expect(editor(guest)).toHaveText("First Opening!");

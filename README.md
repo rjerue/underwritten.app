@@ -18,7 +18,7 @@ Anyone with the link can edit the shared document while the room is open. The ho
 
 The host connects directly to each guest and forwards edits and cursor positions. Cloudflare STUN helps discover network addresses. A hibernating Durable Object exchanges connection information, not document contents, and does not persist the room. There is no TURN fallback; some networks block direct connections. The number of active writers depends on the host’s browser, device and bandwidth.
 
-For offline collaboration, expand **Manual connection** on each device. Exchange an invite and answer privately for each guest. Leave STUN off to avoid discovery servers. Select **Live visual editing** for direct editing, or use the temporary scratchpad and apply, copy or download the draft before leaving.
+If the host disconnects, guests can save a copy, keep editing locally, or close the tab.
 
 ## Working with agents
 

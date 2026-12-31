@@ -1,22 +1,6 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { gotoEditor, createDraft, editor } from "./helpers";
-
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-
-async function connect(host: Page, guest: Page) {
-  for (const page of [host, guest]) {
-    await page.getByTestId("workspace-collaborate").click();
-    await page.getByText("Manual connection", { exact: true }).click();
-  }
-  await host.getByRole("checkbox", { name: /Live visual editing/ }).check({ timeout: 3000 });
-  await button(host, "Create invite").click();
-  await guest.getByLabel("Paste invite").fill(await host.getByLabel("Your invite").inputValue());
-  await button(guest, "Create answer").click();
-  await host.getByLabel("Paste answer").fill(await guest.getByLabel("Your answer").inputValue());
-  await button(host, "Connect").click();
-  for (const page of [host, guest])
-    await expect(page.getByTestId("live-session")).toBeVisible({ timeout: 15000 });
-}
+import { connect } from "./share-link";
 
 test("prose caret follows peer selection without stealing focus and clears on blur", async ({
   page: host,

@@ -26,7 +26,7 @@ test("one private link connects simultaneous writers only after Join and survive
       };
     });
   }
-  // Exercise automatic offers and answers above the manual paste limit.
+  // Exercise automatic offers and answers with large SDP payloads.
   const pad = (sdp: string) => sdp + "a=x-padding:" + "x".repeat(20000) + "\r\n";
   const sockets = new Map<string, WebSocketRoute>();
   const frames: string[] = [];
@@ -45,7 +45,9 @@ test("one private link connects simultaneous writers only after Join and survive
   });
   await gotoEditor(host, createDraft(["Private opening"]));
   await button(host, "Co-write").click();
-  await expect(button(host, "Create invite")).toBeHidden();
+  await expect(button(host, "Create share link")).toBeVisible();
+  await expect(host.getByText("Manual connection", { exact: true })).toHaveCount(0);
+  await expect(host.getByRole("dialog")).toContainText(/autosave/i);
   await host.getByLabel("Display name", { exact: true }).fill("Writer Zero");
   await button(host, "Create share link").click();
   await host.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -69,6 +71,8 @@ test("one private link connects simultaneous writers only after Join and survive
         });
       });
       await guest.goto(link);
+      await expect(guest.getByRole("dialog")).toContainText(/new tab.*autosave/i);
+      await expect(guest.getByText("Manual connection", { exact: true })).toHaveCount(0);
       await guest.getByLabel("Display name", { exact: true }).fill(`Writer ${id}`);
     }),
   );
